@@ -1,0 +1,85 @@
+{
+ "run_id": "RUN_ID",
+ "bench": "abc_sim",
+ "task": "sweep_away_paper_scraps_from_table",
+ "arch": "abc_dit",
+ "python": "$SIM_PYTHON",
+ "policy_python": "$POLICY_PYTHON",
+ "code": "$RUN_ROOT/code",
+ "task_meta": {
+  "train_file": "abc",
+  "train_episodes": 500,
+  "stock_steps": 20000,
+  "steps_per_epoch": 1,
+  "collect_workers": 8,
+  "check_workers": 8,
+  "eval_workers": 8,
+  "submit_workers": 8,
+  "auto_eval_workers": 8,
+  "train_cpus": 12,
+  "train_slots": "one",
+  "policy_eval_gpu": "one",
+  "code_gpu": "one",
+  "prepare_workers": 8,
+  "demo_videos": true,
+  "default_n_action_steps": 15,
+  "min_n_action_steps": 4,
+  "max_n_action_steps": 26,
+  "prepare": [
+   "{py} -m benchmarks.abc_sim.prepare_abc {d} --workers {workers}"
+  ],
+  "stills": {
+   "cameras": "top:224x168,left:224x168,right:224x168",
+   "third": "overhead:448x336",
+   "assets": ""
+  },
+  "probe_frac": 0.25,
+  "visibility": {
+   "setting": "abc_sim_sweep_dit",
+   "backend": "abc_sim",
+   "cameras": "top:224x168,left:224x168,right:224x168",
+   "gpu": "one"
+  }
+ },
+ "caps": {
+  "collect_flags": [
+   "check",
+   "perturb",
+   "seeds",
+   "record"
+  ],
+  "eval_flags": [
+   "n-action-steps"
+  ],
+  "eval_records": "rollouts"
+ },
+ "gpus": [],
+ "heldout_n": 200,
+ "success_field": null,
+ "eval_python": "",
+ "renderer_jobs": false,
+ "env_source": "",
+ "check_script": "",
+ "failure_analysis_python": "",
+ "disabled": [],
+ "seeds": {
+  "heldout": 2000000,
+  "dev": 1000000,
+  "check": 4000000,
+  "precheck": 4500000,
+  "demo_block": 50000,
+  "attempts_per_demo": 10,
+  "demo_span": 1000000,
+  "demo0": 32000000
+ },
+ "recipe_locked": true,
+ "fixed_data": null,
+ "env_extra": "",
+ "max_train_demos": 3000,
+ "budget": {
+  "demos_total": 10000,
+  "steps_total": 300000,
+  "submissions_total": 3,
+  "steps_per_training": 20000
+ }
+}

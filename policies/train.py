@@ -30,6 +30,7 @@ POLICIES = {
     "smolvla": "policies.lerobot.train",         # LeRobot SmolVLA (policies/recipes/smolvla_libero.yaml)
     "dp_robotwin": "policies.dp_robotwin.train",  # RoboTwin 2.0 Diffusion Policy (policies/recipes/dp_robotwin.yaml); steps = epochs
     "pi05": "policies.openpi.train",             # openpi pi0.5 full fine-tune on RoboTwin (policies/recipes/pi05_robotwin_full.yaml)
+    "abc_dit": "policies.abc.train",             # amazon-far/abc ABC-DiT finetune (policies/recipes/abc_dit_sim_task.yaml)
 }
 
 

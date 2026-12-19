@@ -22,3 +22,4 @@ Each adapter writes its file with `--export-scenes FILE` (no policy needed).
 | `robosimstudio_insert_plate_act.npz` | 200 (249,000,000-249,000,199) | plate, rack and box stack poses after reset, drawn geometry |
 | `robosimstudio_tape_in_drawer_act.npz` | 200 (245,000,000-245,000,199) | tape, drawer box and top drawer poses after reset, drawn tape and box geometry |
 | `libero_long_smolvla.npz` | 500 (7,300,000 + 50 task + j; task 1 j = 30, 44 -> 7,301,100 / 7,301,101) | task id, LIBERO init state (before the 10 settle steps), settled state, object poses, model XML |
+| `abc_sim_sweep_dit.npz` | 200 (seeds 2,000,000-2,000,199) | JSON-serialized `RandomizationState` per scene (scrap count, poses, orientations, and scales) |

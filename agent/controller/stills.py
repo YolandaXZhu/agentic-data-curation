@@ -66,11 +66,22 @@ class Renderer:
         import mujoco
         import re
         self.mj = mujoco
-        xml = g.attrs["model_file"]
+        task_attr = g.attrs.get("task")
+        if isinstance(task_attr, bytes):
+            task_attr = task_attr.decode()
+        abc = False
+        if "randomization_json" in g.attrs and task_attr:
+            from benchmarks.abc_sim.common import TASKS as ABC_TASKS
+            abc = task_attr in ABC_TASKS
+        xml = None if abc else g.attrs["model_file"]
         if isinstance(xml, bytes):
             xml = xml.decode()
         self.opt = mujoco.MjvOption()
-        if not xml.lstrip().startswith("<"):   # a model file name (ALOHA: the ACT repo / gym-aloha asset XML in --assets)
+        if abc:
+            from benchmarks.abc_sim.common import recorded_model
+            self.model = recorded_model(g.attrs)
+            self.opt.sitegroup[:] = 0
+        elif not xml.lstrip().startswith("<"):   # a model file name (ALOHA: the ACT repo / gym-aloha asset XML in --assets)
             self.model = mujoco.MjModel.from_xml_path(os.path.join(assets, xml))
         else:
             assets = assets or os.environ.get("ROBOSUITE_ASSETS", "")   # e.g. the run's env_extra (LIBERO rows)

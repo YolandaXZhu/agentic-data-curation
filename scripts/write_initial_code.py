@@ -56,6 +56,7 @@ TASKS = {
     "adroit_door_act": ("adroit/door.json", "hybrid"),
     "robocasa_pnp_counter_to_sink_act": ("robocasa/pnp_counter_to_sink.json", "hybrid"),
     "robocasa_potato_microwave_act": ("robocasa/potato_microwave.json", "hybrid"),
+    "abc_sim_sweep_dit": ("abc_sim/sweep_away_paper_scraps_from_table.json", "hybrid"),
 }
 ROBOTWIN_5 = ("click_bell", "turn_switch", "move_can_pot", "pick_dual_bottles", "blocks_ranking_size")
 ELSEWHERE = {"vabar_scissor_hanging_act", "robosimstudio_insert_plate_act", "robosimstudio_tape_in_drawer_act"}

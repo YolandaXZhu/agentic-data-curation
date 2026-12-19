@@ -1,0 +1,48 @@
+{
+  "schema_version": "agent2policy-task/2",
+  "id": "abc_sim_sweep_away_paper_scraps_from_table",
+  "language_description": "Bimanual paper-scrap clearing in ABC-Sim (amazon-far/abc, two I2RT YAM 6-DoF arms with parallel grippers in CPU MuJoCo 3.8): 2 to 4 crumpled paper scraps, a bin container, a brush, and a dustpan are placed on the table at randomized poses and scales.",
+  "goal": "Place all active paper scraps on the table into the bin container so that ABC-Sim's native SweepEvaluator reports ever_success = True within the episode horizon.",
+  "environment": {
+    "benchmark": "ABC-Sim (amazon-far/abc)",
+    "benchmark_package": "abc_sim",
+    "benchmark_task": "sweep_away_paper_scraps_from_table",
+    "setting": "abc_sim_sweep_dit",
+    "env_name": "sweep_away_paper_scraps_from_table",
+    "adapter": "sim_adapters.backends.abc_sim.backend:AbcSimBackend",
+    "abc_task": "sweep_away_paper_scraps_from_table",
+    "prompt": "sim sweep away paper scraps from the table",
+    "cameras": [
+      "top",
+      "left",
+      "right"
+    ],
+    "camera_width": 224,
+    "camera_height": 168,
+    "control_freq": 30,
+    "note": "env = abc_sim.make_env(task='sweep_away_paper_scraps_from_table', camera_backend='mujoco'); forget_arm_state() is called before every reset(seed=s, randomize=True) for deterministic per-seed initialization."
+  },
+  "privileged_state": {
+    "read_only": true,
+    "scope": "active paper scraps, bin container, brush, dustpan, table poses, bounding boxes, contacts, and evaluator progress; read-only sim.* tools available under hybrid/privileged profiles"
+  },
+  "evaluation": {
+    "acceptance_success_rate": 0.90,
+    "comparator": ">=",
+    "optimization_target": 1.0,
+    "native_success_only": true,
+    "development_episode_budget": 1000,
+    "splits": {
+      "development": {
+        "seed_start": 9000000,
+        "num_trials": 100,
+        "horizon": 1800
+      },
+      "final": {
+        "seed_start": 9100000,
+        "num_trials": 200,
+        "horizon": 1800
+      }
+    }
+  }
+}

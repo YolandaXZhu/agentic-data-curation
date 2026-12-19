@@ -33,7 +33,7 @@ NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 PERTURB = re.compile(r"^[A-Za-z0-9_.-]+:(hand|object|hand_left|hand_right):[0-9]+(\.[0-9]+)?(:(side|up|down|any)?(:[0-9]+)?)?$")
 RT10_TASKS = ("click_bell", "place_mouse_pad", "turn_switch", "stamp_seal", "move_can_pot", "move_pillbottle_pad",
               "pick_dual_bottles", "handover_block", "place_bread_basket", "blocks_ranking_size")   # multi-task RoboTwin
-CHUNKED = ("act", "act_official", "smolvla", "pi05", "dp", "dp_robotwin")   # policies whose actions per chunk may be set
+CHUNKED = ("act", "act_official", "smolvla", "pi05", "dp", "dp_robotwin", "abc_dit")   # policies whose actions per chunk may be set
 JOB_TYPES = ("code_check", "collect", "select", "prepare", "train", "eval", "submit", "video", "failure_analysis",
              "visibility")
 
@@ -131,6 +131,9 @@ def checkpoints(run: str) -> dict[int, Path]:
             found[int(argv[argv.index("--num_epochs") + 1])] = d / "policy_last.ckpt"
     if (d / "ckpt" / "policy_last.ckpt").exists():                  # RoboTwin ACT: eval takes the folder (last)
         found.setdefault(int(tm.get("stock_steps", 1)), d / "ckpt")
+    for f in d.glob("checkpoints/*.pt"):                            # ABC-DiT: checkpoints/<step>.pt
+        if f.stem.isdigit():
+            found.setdefault(int(f.stem), f)
     return dict(sorted(found.items()))
 
 
@@ -349,9 +352,9 @@ def build_collect(cfg, tm, seeds, a, L):
         raise Refused(f"demo budget: {n} requested, {left} left")
     pf = perturb_flags(a)
     # demo seeds: each collection takes the next free range of the run's seed span, sized to the request
-    # (3 seeds per demonstration plus 1,000, rounded up to 1,000), so collections never share scenes
+    # Reserve enough for the adapter's retry limit plus 1,000, rounded up to 1,000.
     start = L.get("demo_seed_next", L["collect_blocks"] * seeds["demo_block"])
-    need = -(-(3 * n + 1000) // 1000) * 1000
+    need = -(-(int(seeds.get("attempts_per_demo", 3)) * n + 1000) // 1000) * 1000
     if start + need > seeds.get("demo_span", 10 ** 9):
         raise Refused("this run has used all its demo seeds")
     L["collect_blocks"] += 1
@@ -421,7 +424,11 @@ def build_select(cfg, tm, a):
         return body, {}, f"data/{name}", {"slots": 0, "cpus": 1}
     if (ROOT / "data" / src / "demo.hdf5").exists() and not (tf == "lerobot" and lr_src.exists()):
         body = f"mkdir -p {out} && {helper(cfg, 'mix.py')} {out}/demo.hdf5 {ROOT}/data/{src}/demo.hdf5@{spec} --stats {out}/demo_stats.json"
-        if tf.endswith(".hdf5") and tf != "demo.hdf5":   # e.g. the rendered images: the same demos, no re-render
+        if tf == "abc" and (ROOT / "data" / src / "abc" / "train_sim").is_dir():
+            body += (f" && {cfg['python']} -m benchmarks.abc_sim.select_episodes "
+                     f"{ROOT}/data/{src}/abc {out}/abc --keep {spec} --stats {out}/demo_stats.json")
+            prep = ""
+        elif tf.endswith(".hdf5") and tf != "demo.hdf5":   # e.g. the rendered images: the same demos, no re-render
             body += f" && {helper(cfg, 'mix.py')} {out}/{tf} {ROOT}/data/{src}/{tf}@{spec}"
             prep = ""
         else:
@@ -632,8 +639,9 @@ def build_eval(cfg, tm, kind, a, L, J):
         raise Refused(f"--n-action-steps applies to action-chunking policies only (not {cfg['arch']})")
     path = ckpt(a["run"], a.get("step", "last"))
     nas = a.get("n_action_steps")
-    if nas is not None and not 1 <= int(nas) <= int(tm.get("max_n_action_steps", 200)):
-        raise Refused(f"n_action_steps must be 1..{int(tm.get('max_n_action_steps', 200))}")
+    min_k, max_k = int(tm.get("min_n_action_steps", 1)), int(tm.get("max_n_action_steps", 200))
+    if nas is not None and not min_k <= int(nas) <= max_k:
+        raise Refused(f"n_action_steps must be {min_k}..{max_k}")
     if nas is not None and not {"opt", "n-action-steps"} & set(caps(cfg, "eval_flags")):
         raise Refused("--n-action-steps is not available for this benchmark's eval")
     res = {"slots": gpu_slots(tm.get("submit_gpu" if kind == "submit" else "policy_eval_gpu",
@@ -823,6 +831,8 @@ def steps_done(job: dict) -> int:
     if not lr:   # openpi's progress log: "Progress on: 2.33kit/60.0kit"
         for num, k in re.findall(r"Progress on: ([\d.]+)(k?)it/[\d.]+k?it", text):
             lr.append(int(float(num) * (1000 if k else 1)))
+    if not lr:   # ABC-DiT's progress log: "step   1000 loss 0.1234 ..."
+        lr = [int(x) for x in re.findall(r"^step\s+(\d+)\s+loss\s+", text, re.M)]
     return min(max(lr), int(job["charge"].get("steps", 0)) or max(lr)) if lr else 0
 
 

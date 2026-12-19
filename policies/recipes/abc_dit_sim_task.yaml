@@ -1,0 +1,31 @@
+# ADC single-task finetune: 20k steps (upstream schedule: 25k, selected dish-rack checkpoint: 20k).
+# Source: https://github.com/amazon-far/abc/blob/d0832d12651d1b260a652861a14648dc5f3660c7/abc_sim/README.md
+# Pretrained parent: abc_dit_xl_200k_model.pt (2.0B DiT, DINOv3 ViT-B/16 vision backbone,
+# CLIP ViT-B/32 text embedder, chunk_length=30, state_dim=14, action_dim=14).
+# Global batch size = 180 (2 GPUs x 90 or 1 B300 GPU x 180); divided automatically by _num_processes.
+
+policy: dit
+mixture_preset: sim_task
+load_pretrained: true
+pretrained_ckpt_name: abc_dit_xl_200k_model.pt
+inherit_ckpt_norm_stats: true
+
+global_batch_size: 180
+stock_steps: 20000
+learning_rate: 0.0001
+lr_warmup_steps: 1000
+weight_decay: 0.01
+adam_beta1: 0.9
+adam_beta2: 0.95
+max_grad_norm: 10.0
+
+max_action_prefix: 8
+# Saved train_config.flow.prefix_noise_scale in the official dish-rack 20k checkpoint.
+prefix_noise_scale: 0.05
+val_every: 5000
+val_batches: 40
+ckpt_every: 5000
+log_every: 20
+num_workers: 8
+dino_bf16: true
+compile: false

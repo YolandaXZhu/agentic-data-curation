@@ -1,0 +1,11 @@
+{
+  "version": 3,
+  "meta": {"name":"sweep4","graph_profile":"hybrid","description":"Free the pickup area by transferring the bin by its rim before picking paper."},
+  "nodes": {
+    "park_bin":{"type":"script","script":"scripts/park.py","inputs":{}},
+    "dispose":{"type":"script","script":"scripts/transfer.py","inputs":{}},
+    "done":{"type":"end","status":"success"}
+  },
+  "edges":[["START","park_bin"],["park_bin","dispose"],["dispose","done"]],
+  "conditional_edges":{}
+}

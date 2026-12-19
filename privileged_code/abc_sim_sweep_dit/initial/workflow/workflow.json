@@ -1,0 +1,10 @@
+{
+  "version": 3,
+  "meta": {"name":"paper_transfer","graph_profile":"hybrid","description":"Select an arm with a feasible pickup and deposit, then retry misses from a new angle."},
+  "nodes": {
+    "clear_bin_area":{"type":"script","script":"scripts/transfer.py","inputs":{}},
+    "done":{"type":"end","status":"success"}
+  },
+  "edges":[["START","clear_bin_area"],["clear_bin_area","done"]],
+  "conditional_edges":{}
+}
