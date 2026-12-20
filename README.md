@@ -98,7 +98,8 @@ Needs Linux, an NVIDIA GPU and [uv](https://docs.astral.sh/uv/).
 
 We welcome new tasks, benchmarks and better policies. Fork this repository, add your task, benchmark or policy, evaluate it on the held-out scenes and open a pull request. Demonstrations and checkpoints stay on your own
 Hugging Face repository, linked from the pull request. See [CONTRIBUTING.md](.github/CONTRIBUTING.md), or open a
-**Task request** issue to suggest what to cover next.
+**Task request** issue to suggest what to cover next. Accepted contributions are re-evaluated and listed in
+[community results](docs/community_results.md).
 
 ## 🙏 Acknowledgements
 
