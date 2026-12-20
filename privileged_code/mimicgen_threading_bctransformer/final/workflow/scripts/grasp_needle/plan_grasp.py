@@ -168,34 +168,34 @@ def run(
     # short way would run joint7 into its stop.
     options = []
     for windings in ((0,), (-1, 0, 1)):
-      if options:
-          break
-      for s in (1.0, -1.0):
-          d_s = entry_dir(sc, s)
-          hand_final = ring - d_s * grip_to_shaft
-          hand_pre = ring - d_s * (SHAFT_HALF_LEN + standoff + grip_to_shaft)
-          rad_final = float(math.hypot(hand_final[0], hand_final[1]))
-          rad_pre = float(math.hypot(hand_pre[0], hand_pre[1]))
-          az_final = heading(hand_final)
-          for g in (yaw_n, yaw_n + math.pi):
-              for k1 in windings:
-                  r1 = wrap(g - psi0) + 2.0 * math.pi * k1
-                  for k2 in windings:
-                      dlt = wrap((a_h if s > 0 else a_h + math.pi) - tip0) + 2.0 * math.pi * k2
-                      j7_grasp = j7 - r1 + (az_grasp - az0)
-                      j7_final = j7 - r1 - dlt + (az_final - az0)
-                      if abs(j7_grasp) > J7_LIMIT - J7_MARGIN_GRASP or abs(j7_final) > J7_LIMIT - J7_MARGIN_FINAL:
-                          continue
-                      worst = max(abs(j7_grasp), abs(j7_final))
-                      reach = max(rad_final, rad_pre - 0.05)
-                      cost = (10.0 * max(0.0, reach - REACH_FREE) + 60.0 * max(0.0, reach - REACH_KNEE)
-                              + 1.0 * (abs(r1) + abs(dlt)) + 2.0 * max(0.0, worst - 2.2))
-                      options.append({
-                          "close_heading": wrap(g), "entry_sign": s, "grasp_turn": r1, "needle_turn": dlt,
-                          "reach": reach,
-                          "j7_grasp": j7_grasp, "j7_final": j7_final, "hand_radius_final": rad_final,
-                          "hand_radius_pre": rad_pre, "cost": cost,
-                      })
+        if options:
+            break
+        for s in (1.0, -1.0):
+            d_s = entry_dir(sc, s)
+            hand_final = ring - d_s * grip_to_shaft
+            hand_pre = ring - d_s * (SHAFT_HALF_LEN + standoff + grip_to_shaft)
+            rad_final = float(math.hypot(hand_final[0], hand_final[1]))
+            rad_pre = float(math.hypot(hand_pre[0], hand_pre[1]))
+            az_final = heading(hand_final)
+            for g in (yaw_n, yaw_n + math.pi):
+                for k1 in windings:
+                    r1 = wrap(g - psi0) + 2.0 * math.pi * k1
+                    for k2 in windings:
+                        dlt = wrap((a_h if s > 0 else a_h + math.pi) - tip0) + 2.0 * math.pi * k2
+                        j7_grasp = j7 - r1 + (az_grasp - az0)
+                        j7_final = j7 - r1 - dlt + (az_final - az0)
+                        if abs(j7_grasp) > J7_LIMIT - J7_MARGIN_GRASP or abs(j7_final) > J7_LIMIT - J7_MARGIN_FINAL:
+                            continue
+                        worst = max(abs(j7_grasp), abs(j7_final))
+                        reach = max(rad_final, rad_pre - 0.05)
+                        cost = (10.0 * max(0.0, reach - REACH_FREE) + 60.0 * max(0.0, reach - REACH_KNEE)
+                                + 1.0 * (abs(r1) + abs(dlt)) + 2.0 * max(0.0, worst - 2.2))
+                        options.append({
+                            "close_heading": wrap(g), "entry_sign": s, "grasp_turn": r1, "needle_turn": dlt,
+                            "reach": reach,
+                            "j7_grasp": j7_grasp, "j7_final": j7_final, "hand_radius_final": rad_final,
+                            "hand_radius_pre": rad_pre, "cost": cost,
+                        })
     if not options:
         raise RuntimeError(f"no grasp/entry combination keeps joint7 off its stop: j7={j7:.2f}")
     best = min(options, key=lambda o: o["cost"])

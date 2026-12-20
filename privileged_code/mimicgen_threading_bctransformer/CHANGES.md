@@ -2,7 +2,7 @@
 
 | Privileged code | Benchmark data | Initial code data | Final code data |
 |---:|---:|---:|---:|
-| 99.0 | 41.5 | 29.5 | **90.5** |
+| 99.4 | 41.5 | 29.5 | **90.5** |
 
 Held-out success (%) on 200 held-out scenes; privileged code on 500 held-out scenes.
 

@@ -52,10 +52,11 @@ RSS_OPTS = ["image_keys=zed_left_rgb,left_wrist_rgb,right_wrist_rgb", "proprio_k
 # released final policy.
 TAPE_IN_DRAWER_FINAL = dict(programs=("v19",), collections=6, seed=202, checkpoint=20_000)
 
-# LIBERO-Long: the tasks whose final code differs from the initial code only in the all-task gripper step
 # MimicGen Threading, final code data: hand pushes (mm) in every stage of the graph, sideways at the insert
 THREADING_PUSH = ["rotate_align:hand:40:any", "lift:hand:30:any", "transit:hand:50:any", "preinsert:hand:40:any",
                   "insert:hand:25:side"]
+
+# LIBERO-Long: the tasks whose final code differs from the initial code only in the all-task gripper step
 LIBERO_GRIPPER_ONLY = (1, 2, 3, 4, 5, 7, 8)
 
 SETTINGS = {

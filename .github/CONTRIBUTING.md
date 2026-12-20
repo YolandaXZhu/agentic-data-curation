@@ -44,5 +44,5 @@ To suggest a task without code, open an issue with the **Task request** form.
   training recipe.
 - Name data and checkpoints `initial_code` and `final_code`, as in the released settings.
 
-Accepted settings are added to the results and to the coverage board on the
-[project page](https://yolandaxzhu.com/agentic-data-curation/).
+Accepted settings are re-evaluated on the held-out scenes and added to
+[community results](../docs/community_results.md).
