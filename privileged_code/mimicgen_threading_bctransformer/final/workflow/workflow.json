@@ -1,0 +1,384 @@
+{
+ "version": 3,
+ "meta": {
+  "name": "thread_needle_through_tripod_ring",
+  "description": "Pick up the needle by its handle and thread its shaft through the tripod ring."
+ },
+ "nodes": {
+  "grasp": {
+   "type": "subgraph",
+   "ref": "grasp_needle"
+  },
+  "carry": {
+   "type": "subgraph",
+   "inputs": {
+    "entry_sign": {
+     "$ref": "grasp.entry_sign"
+    },
+    "needle_turn": {
+     "$ref": "grasp.needle_turn"
+    },
+    "hand_lean": {
+     "$ref": "grasp.hand_lean"
+    }
+   },
+   "ref": "carry_needle"
+  },
+  "thread": {
+   "type": "subgraph",
+   "inputs": {
+    "entry_sign": {
+     "$ref": "grasp.entry_sign"
+    },
+    "hand_lean": {
+     "$ref": "grasp.hand_lean"
+    }
+   },
+   "ref": "thread_needle"
+  },
+  "done": {
+   "type": "end",
+   "status": "success"
+  },
+  "abort": {
+   "type": "end",
+   "status": "failure"
+  }
+ },
+ "edges": [
+  [
+   "START",
+   "grasp"
+  ]
+ ],
+ "conditional_edges": {
+  "grasp": {
+   "router_field": "exit",
+   "mapping": {
+    "grasped": "carry",
+    "failed": "abort"
+   }
+  },
+  "carry": {
+   "router_field": "exit",
+   "mapping": {
+    "staged": "thread",
+    "dropped": "abort"
+   }
+  },
+  "thread": {
+   "router_field": "exit",
+   "mapping": {
+    "threaded": "done",
+    "jammed": "abort"
+   }
+  }
+ },
+ "subgraphs": {
+  "grasp_needle": {
+   "skill": "generic",
+   "inputs": {},
+   "outputs": {
+    "entry_sign": {
+     "$ref": "compute_grasp.entry_sign"
+    },
+    "needle_turn": {
+     "$ref": "compute_grasp.needle_turn"
+    },
+    "hand_lean": {
+     "$ref": "compute_grasp.hand_lean"
+    }
+   },
+   "nodes": {
+    "open": {
+     "type": "tool",
+     "inputs": {
+      "settle_steps": 4
+     },
+     "tool": "robot.open_gripper"
+    },
+    "compute_grasp": {
+     "type": "script",
+     "script": "scripts/grasp_needle/plan_grasp.py"
+    },
+    "compute_align": {
+     "type": "script",
+     "inputs": {
+      "grasp_pose": {
+       "$ref": "compute_grasp.grasp_pose"
+      },
+      "target_obb": {
+       "$ref": "compute_grasp.handle_obb"
+      },
+      "clearance": 0.06
+     },
+     "script": "scripts/grasp_needle/compute_align_pose.py"
+    },
+    "rotate_align": {
+     "type": "script",
+     "inputs": {
+      "pose": {
+       "$ref": "compute_align.align_pose"
+      },
+      "turn": {
+       "$ref": "compute_grasp.grasp_turn"
+      },
+      "max_rot": 0.25
+     },
+     "script": "scripts/grasp_needle/hover_align.py"
+    },
+    "descend": {
+     "type": "script",
+     "inputs": {
+      "pose": {
+       "$ref": "compute_grasp.grasp_pose"
+      },
+      "grasp_profile": {
+       "position_tolerance_m": 0.008,
+       "angular_tolerance_deg": 8.0
+      }
+     },
+     "script": "scripts/grasp_needle/execute_grasp_align.py"
+    },
+    "close": {
+     "type": "tool",
+     "inputs": {
+      "settle_steps": 12
+     },
+     "tool": "robot.close_gripper"
+    },
+    "grasped": {
+     "type": "noop"
+    }
+   },
+   "edges": [
+    [
+     "START",
+     "open"
+    ],
+    [
+     "open",
+     "compute_grasp"
+    ],
+    [
+     "compute_grasp",
+     "compute_align"
+    ],
+    [
+     "compute_align",
+     "rotate_align"
+    ],
+    [
+     "rotate_align",
+     "descend"
+    ],
+    [
+     "descend",
+     "close"
+    ],
+    [
+     "close",
+     "grasped"
+    ],
+    [
+     "grasped",
+     "END"
+    ]
+   ],
+   "conditional_edges": {},
+   "exit": {
+    "router_field": null,
+    "success_values": [
+     "grasped"
+    ]
+   },
+   "on_error": "failed"
+  },
+  "carry_needle": {
+   "skill": "generic",
+   "inputs": {
+    "entry_sign": "float",
+    "needle_turn": "float",
+    "hand_lean": "float"
+   },
+   "outputs": {},
+   "nodes": {
+    "lift": {
+     "type": "script",
+     "inputs": {
+      "leg": "lift",
+      "entry_sign": {
+       "$ref": "in.entry_sign"
+      },
+      "max_steps": 30
+     },
+     "script": "scripts/carry_needle/carry_servo.py"
+    },
+    "transit": {
+     "type": "script",
+     "inputs": {
+      "leg": "transit",
+      "entry_sign": {
+       "$ref": "in.entry_sign"
+      },
+      "needle_turn": {
+       "$ref": "in.needle_turn"
+      },
+      "hand_lean": {
+       "$ref": "in.hand_lean"
+      },
+      "pos_tol": 0.012,
+      "yaw_tol": 0.05,
+      "max_steps": 90,
+      "max_rot": 0.25
+     },
+     "script": "scripts/carry_needle/carry_servo.py"
+    },
+    "preinsert": {
+     "type": "script",
+     "inputs": {
+      "leg": "preinsert",
+      "entry_sign": {
+       "$ref": "in.entry_sign"
+      },
+      "hand_lean": {
+       "$ref": "in.hand_lean"
+      },
+      "pos_tol": 0.003,
+      "yaw_tol": 0.02,
+      "gain": 1.5,
+      "vmax": 0.03,
+      "max_steps": 40
+     },
+     "script": "scripts/carry_needle/carry_servo.py"
+    },
+    "staged": {
+     "type": "noop"
+    }
+   },
+   "edges": [
+    [
+     "START",
+     "lift"
+    ],
+    [
+     "lift",
+     "transit"
+    ],
+    [
+     "transit",
+     "preinsert"
+    ],
+    [
+     "preinsert",
+     "staged"
+    ],
+    [
+     "staged",
+     "END"
+    ]
+   ],
+   "conditional_edges": {},
+   "exit": {
+    "router_field": null,
+    "success_values": [
+     "staged"
+    ]
+   },
+   "on_error": "dropped"
+  },
+  "thread_needle": {
+   "skill": "placing-held-feature",
+   "inputs": {
+    "entry_sign": "float",
+    "hand_lean": "float"
+   },
+   "outputs": {},
+   "nodes": {
+    "locate": {
+     "type": "script",
+     "script": "scripts/thread_needle/locate_ring.py"
+    },
+    "mate": {
+     "type": "script",
+     "inputs": {
+      "target": {
+       "$ref": "locate.ring_centre"
+      },
+      "object_name": "needle",
+      "feature_local": [
+       0.0,
+       -0.02,
+       0.0
+      ]
+     },
+     "script": "scripts/thread_needle/mate_feature.py"
+    },
+    "insert": {
+     "type": "script",
+     "inputs": {
+      "entry_sign": {
+       "$ref": "in.entry_sign"
+      },
+      "hand_lean": {
+       "$ref": "in.hand_lean"
+      }
+     },
+     "script": "scripts/thread_needle/thread_ring.py"
+    },
+    "verify": {
+     "type": "script",
+     "inputs": {
+      "target": {
+       "$ref": "locate.ring_centre"
+      },
+      "object_name": "needle",
+      "feature_local": [
+       0.0,
+       -0.02,
+       0.0
+      ]
+     },
+     "script": "scripts/thread_needle/mate_feature.py"
+    },
+    "threaded": {
+     "type": "noop"
+    }
+   },
+   "edges": [
+    [
+     "START",
+     "locate"
+    ],
+    [
+     "locate",
+     "mate"
+    ],
+    [
+     "mate",
+     "insert"
+    ],
+    [
+     "insert",
+     "verify"
+    ],
+    [
+     "verify",
+     "threaded"
+    ],
+    [
+     "threaded",
+     "END"
+    ]
+   ],
+   "conditional_edges": {},
+   "exit": {
+    "router_field": null,
+    "success_values": [
+     "threaded"
+    ]
+   },
+   "on_error": "jammed"
+  }
+ }
+}

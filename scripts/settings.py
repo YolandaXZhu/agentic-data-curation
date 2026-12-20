@@ -53,6 +53,9 @@ RSS_OPTS = ["image_keys=zed_left_rgb,left_wrist_rgb,right_wrist_rgb", "proprio_k
 TAPE_IN_DRAWER_FINAL = dict(programs=("v19",), collections=6, seed=202, checkpoint=20_000)
 
 # LIBERO-Long: the tasks whose final code differs from the initial code only in the all-task gripper step
+# MimicGen Threading, final code data: hand pushes (mm) in every stage of the graph, sideways at the insert
+THREADING_PUSH = ["rotate_align:hand:40:any", "lift:hand:30:any", "transit:hand:50:any", "preinsert:hand:40:any",
+                  "insert:hand:25:side"]
 LIBERO_GRIPPER_ONLY = (1, 2, 3, 4, 5, 7, 8)
 
 SETTINGS = {
@@ -67,6 +70,12 @@ SETTINGS = {
                dict(n=1000, noise=0.15, take=333)],
         prepare=[], train_input="demo.hdf5",
         steps=1_000_000, seed=1, checkpoint="last", actions_per_chunk=None),
+    "mimicgen_threading_bctransformer": dict(   # final data: two collections of 500 scenes, every episode pushed
+        bench="mimicgen", task="threading_d1", policy="bctransformer",
+        parts=[dict(n=500, noise=0.05, push=THREADING_PUSH, push_share=1.0),
+               dict(n=500, noise=0.05, push=THREADING_PUSH, push_share=1.0)],
+        prepare=[], train_input="demo.hdf5",
+        steps=200_000, seed=101, checkpoint="last", actions_per_chunk=None),
     "robotwin_pick_dual_bottles_dp": dict(
         bench="robotwin", task="pick_dual_bottles", policy="dp_robotwin",
         parts=[dict(n=100)],   # the final run: 50 demos from each of two collections of the final code

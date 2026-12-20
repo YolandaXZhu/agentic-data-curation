@@ -45,6 +45,7 @@ TASKS = {
     "mimicgen_three_piece_assembly_bctransformer": ("mimicgen/mg1_three_piece_assembly_d1.json", "privileged"),
     "mimicgen_kitchen_dp": ("mimicgen/mg1_kitchen_d1.json", "vision"),
     "mimicgen_coffee_act": ("mimicgen/mg1_coffee_d1.json", "vision"),
+    "mimicgen_threading_bctransformer": ("mimicgen/mg1_threading_d1.json", "privileged"),
     "robotwin_pick_dual_bottles_dp": ("robotwin/pick_dual_bottles.json", "vision"),
     "robotwin_5task_pi05": ("robotwin/{k}.json", "vision"),
     "aloha_insertion_act": ("aloha/act_insertion.json", "vision"),

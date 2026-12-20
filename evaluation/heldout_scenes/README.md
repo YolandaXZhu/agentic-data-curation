@@ -15,6 +15,7 @@ Each adapter writes its file with `--export-scenes FILE` (no policy needed).
 |---|---:|---|
 | `robomimic_square_bcrnn.npz` | 200 (seeds 2,000,000-2,000,199) | MuJoCo `sim.get_state()` flattened, model XML (+ sha256) |
 | `mimicgen_three_piece_assembly_bctransformer.npz` | 200 (2,000,000-2,000,199) | same |
+| `mimicgen_threading_bctransformer.npz` | 200 (2,000,000-2,000,199) | same |
 | `mimicgen_kitchen_dp.npz` | 200 (2,000,000-2,000,199) | same (the Kitchen model differs per scene) |
 | `mimicgen_coffee_act.npz` | 200 (2,000,000-2,000,199) | same |
 | `aloha_insertion_act.npz` | 200 (2,000,000-2,000,199) | peg and socket poses (`BOX_POSE`), physics `[time, qpos, qvel]` after reset |

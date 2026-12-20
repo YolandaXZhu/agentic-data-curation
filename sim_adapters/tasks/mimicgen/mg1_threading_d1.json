@@ -1,0 +1,106 @@
+{
+ "schema_version": "agent2policy-task/2",
+ "id": "mg1_threading_d1",
+ "language_description": "Pick up the needle and thread it through the ring of the tripod.",
+ "goal": "End with the needle shaft passed through the tripod's ring, so that the environment's native success predicate holds within 400 control steps.",
+ "environment": {
+  "benchmark": "MimicGen",
+  "env_name": "Threading_D1",
+  "adapter": "sim_adapters.backends.robosuite.mimicgen_tasks.threading:ThreadingBackend",
+  "benchmark_package": "mimicgen",
+  "benchmark_task": "threading_d1",
+  "setting": "mimicgen_threading_bctransformer",
+  "env_args": {
+   "env_name": "Threading_D1",
+   "env_version": "1.4.1",
+   "type": 1,
+   "env_kwargs": {
+    "has_renderer": false,
+    "has_offscreen_renderer": true,
+    "ignore_done": true,
+    "use_object_obs": true,
+    "use_camera_obs": true,
+    "control_freq": 20,
+    "controller_configs": {
+     "type": "OSC_POSE",
+     "input_max": 1,
+     "input_min": -1,
+     "output_max": [
+      0.05,
+      0.05,
+      0.05,
+      0.5,
+      0.5,
+      0.5
+     ],
+     "output_min": [
+      -0.05,
+      -0.05,
+      -0.05,
+      -0.5,
+      -0.5,
+      -0.5
+     ],
+     "kp": 150,
+     "damping": 1,
+     "impedance_mode": "fixed",
+     "kp_limits": [
+      0,
+      300
+     ],
+     "damping_limits": [
+      0,
+      10
+     ],
+     "position_limits": null,
+     "orientation_limits": null,
+     "uncouple_pos_ori": true,
+     "control_delta": true,
+     "interpolation": null,
+     "ramp_ratio": 0.2
+    },
+    "robots": [
+     "Panda"
+    ],
+    "camera_depths": false,
+    "camera_heights": 84,
+    "camera_widths": 84,
+    "render_gpu_device_id": 0,
+    "reward_shaping": false,
+    "camera_names": [
+     "agentview",
+     "robot0_eye_in_hand"
+    ]
+   }
+  },
+  "cameras": [
+   "agentview",
+   "frontview",
+   "robot0_eye_in_hand"
+  ],
+  "note": "env_args is benchmarks/mimicgen/tasks/threading_d1.env.json of this repository (MimicGen core dataset env_args: robosuite 1.4.1, mujoco 2.3.2); horizon 400 = the benchmark's eval horizon"
+ },
+ "privileged_state": {
+  "read_only": true,
+  "scope": "all named MuJoCo bodies, geoms, sites, joints, joint limits, contacts, observations, and task flags"
+ },
+ "evaluation": {
+  "acceptance_success_rate": 0.98,
+  "comparator": ">=",
+  "optimization_target": 1.0,
+  "native_success_only": true,
+  "development_episode_budget": 1500,
+  "splits": {
+   "development": {
+    "seed_start": 8800000,
+    "num_trials": 200,
+    "horizon": 400
+   },
+   "final": {
+    "seed_start": 8900000,
+    "num_trials": 500,
+    "horizon": 400
+   }
+  }
+ }
+}

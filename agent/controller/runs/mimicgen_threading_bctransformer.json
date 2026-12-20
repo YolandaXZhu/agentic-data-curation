@@ -1,0 +1,71 @@
+{
+ "run_id": "RUN_ID",
+ "bench": "mimicgen",
+ "task": "threading_d1",
+ "arch": "bctransformer",
+ "python": "$SIM_PYTHON",
+ "policy_python": "$POLICY_PYTHON",
+ "code": "$RUN_ROOT/code",
+ "task_meta": {
+  "train_file": "demo.hdf5",
+  "train_episodes": 1000,
+  "stock_steps": 200000,
+  "steps_per_epoch": 100,
+  "collect_workers": 16,
+  "check_workers": 16,
+  "eval_workers": 16,
+  "submit_workers": 24,
+  "auto_eval_workers": 8,
+  "train_cpus": 2,
+  "train_slots": "one",
+  "save_every_opt": "save_every_frac",
+  "stills": {
+   "cameras": "agentview:256,robot0_eye_in_hand:256",
+   "third": "frontview:384"
+  },
+  "probe_frac": 0.25,
+  "visibility": {
+   "setting": "mimicgen_threading_bctransformer",
+   "backend": "robosuite",
+   "cameras": "agentview:84,robot0_eye_in_hand:84",
+   "python": "$ANALYSIS_PYTHON"
+  }
+ },
+ "caps": {
+  "collect_flags": [
+   "check",
+   "perturb"
+  ],
+  "eval_flags": [],
+  "eval_records": "npz"
+ },
+ "gpus": [],
+ "heldout_n": 200,
+ "success_field": null,
+ "eval_python": "",
+ "renderer_jobs": false,
+ "env_source": "",
+ "check_script": "",
+ "failure_analysis_python": "",
+ "action_noise": true,
+ "disabled": [],
+ "seeds": {
+  "heldout": 2000000,
+  "dev": 1000000,
+  "check": 4000000,
+  "precheck": 4500000,
+  "demo_block": 50000,
+  "demo_span": 1000000,
+  "demo0": 62000000
+ },
+ "recipe_locked": true,
+ "fixed_data": null,
+ "env_extra": "",
+ "max_train_demos": 1000,
+ "budget": {
+  "demos_total": 10000,
+  "steps_total": 8000000,
+  "submissions_total": 3,
+  "steps_per_training": 200000
+ }
+}

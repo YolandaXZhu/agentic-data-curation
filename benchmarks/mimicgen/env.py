@@ -15,7 +15,8 @@ sys.path.insert(0, str(HERE.parents[1]))
 from benchmarks.robosuite_common.rsenv import Env, load_task_meta  # noqa: E402
 
 BENCH = "mimicgen"
-HORIZONS = {"coffee_d1": 400, "kitchen_d1": 800, "three_piece_assembly_d1": 500}  # official rollout horizons
+HORIZONS = {"coffee_d1": 400, "kitchen_d1": 800, "three_piece_assembly_d1": 500,
+            "threading_d1": 400}  # official rollout horizons
 NEEDS_MIMICGEN = True
 
 

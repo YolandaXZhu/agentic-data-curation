@@ -1,0 +1,7 @@
+{
+ "self_learning": {
+  "task": "mimicgen/mg1_threading_d1.json",
+  "profile": "privileged",
+  "render_gpu": 0
+ }
+}

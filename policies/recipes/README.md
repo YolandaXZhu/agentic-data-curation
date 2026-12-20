@@ -10,6 +10,7 @@ length (epochs for `act_official` and `dp_robotwin`).
 |---|---|---|---|---|
 | robomimic_square_bcrnn | bcrnn | `bcrnn_robomimic.yaml` | 200k steps | 400k steps (2x), last checkpoint, seed 1; 200 demos |
 | mimicgen_three_piece_assembly_bctransformer | bctransformer | `bctransformer_mimicgen.yaml` | 200k steps | 1M steps (5x), last checkpoint, seed 1; 1,000 demos |
+| mimicgen_threading_bctransformer | bctransformer | `bctransformer_mimicgen.yaml` | 200k steps | official length, last checkpoint, seed 101; 866 demos (two collections of 500) |
 | robotwin_pick_dual_bottles_dp | dp_robotwin | `dp_robotwin.yaml` | 600 epochs | official length, last checkpoint, seed 104; 100 demos (official 50) |
 | mimicgen_kitchen_dp | dp | `dp_lerobot.yaml` | 100k steps | 500k steps (5x), last checkpoint, seed 104; 982 demos |
 | yamlab_put_pot_on_cooktop_dp | dp | `dp_lerobot.yaml` | 100k steps | official length, last checkpoint, seed 105; 12 actions per chunk (default 8); 100 demos |

@@ -106,7 +106,7 @@ def test_new_tasks_are_complete():
     """The new tasks: run configuration, prompt, failure analysis and authoring task."""
     from scripts.write_initial_code import TASKS
     new = [n for n in SETTINGS if n not in {s["setting"] for s in MANIFEST["settings"]}]
-    assert len(new) == 5
+    assert len(new) == 6
     for s in new:
         run = json.loads((ROOT / "agent" / "controller" / "runs" / f"{s}.json").read_text())
         assert (run["bench"], run["task"], run["arch"]) == tuple(SETTINGS[s][k] for k in ("bench", "task", "policy"))
