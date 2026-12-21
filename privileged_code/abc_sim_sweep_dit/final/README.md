@@ -1,15 +1,13 @@
 # Final privileged code — ABC-Sim Sweep (`abc_sim_sweep_dit`)
 
-Two-stage bimanual GaP workflow (`START -> park_bin -> dispose -> done`) that stabilizes
-the workspace before picking paper scraps.
+Refined genuine bimanual brush-and-dustpan sweeping workflow developed across two full ADC iterations from `initial_code` (`16/100` dev) -> Iter 1 (`35/100` dev, `43/65` failures = `BIN_TIPPED`) -> Iter 2, with zero direct hand-on-scrap pickup.
 
-- **Stage 1 (`park_bin`, `workflow/scripts/park.py`):** Left arm grasps the bin rim and
-  slides `bin_container` to `(0.735, 0.075)` m when displaced by more than `4.5` cm,
-  creating a clear pickup zone and a consistent drop target.
-- **Stage 2 (`dispose`, `workflow/scripts/transfer.py`):** Sorts unbinned active scraps in
-  visually deterministic front-to-back order (`(round(x, 2), -y)`), uses an inclined first
-  approach (`0.38, 0.61, 0.0` rad) at `z = 0.769` m (`0.773` m on retries) to clear the
-  table plane (`z = 0.750` m) during closing, and runs up to 4 retry passes.
-- **Observed teacher rate (unseen development checks):** `119/128` (`93.0%`, `0` severe
-  bin tilts) clean, `58/64` (`90.6%`) under `0.005` rad action noise, and `2,171/2,400`
-  (`90.5%`) across collection attempts (80% clean, 20% `0.004` rad recovery noise).
+- **Graph:** `workflow/workflow.json` (`START -> park_bin -> grasp_brush -> pre_corral -> grasp_dustpan -> sweep_and_pour -> done`, shared helpers in `workflow/scripts/sweeplib.py`).
+- **Key ADC refinements:**
+  1. **Zero-tip open-fork bottom-base bin push (`park_bin.py`, Iter 2):** replaces the fragile 3 mm top-rim pinch (which caused `10` immediate student tips at `t=90` plus `23` brush-on-bin tips when unmoved bins remained at `x=0.59..0.67`) with a wide open-gripper (`grip=1.0`, `tilt=1.20 rad`) self-centering push at `z = 0.778 m` (`6 cm` below the bin's center of mass), smoothly sliding `bin_container` upright (`min_up = 0.988..0.993`, `end_up = 1.000`) to `x = 0.755, y ∈ [+0.01, +0.08]`, well clear of both the sweeping zone and the dustpan.
+  2. **Dual-arm handover overlap holds (`grasp_brush.py`, Iter 1):** 28-step closed-gripper overlap holds (`~2` full 15-step policy chunks) on both handoffs plus verified neck-lock offset (`t_rel[1] < -0.015`), cutting student handover failures from `17%` to `4%`.
+  3. **Table-slam-proof sweeping (`sweeplib.py`, `sweep_and_pour.py`, Iter 1):** raises brush sweep height to `z = 0.755 m` (`z_lip = 0.761`, `z_deep = 0.772`), dustpan plant height to `z_dp_rest + 0.005 m`, and pre-pour dustpan lift to `z = 1.125 m`, cutting student sweep-into-pan failures from `17%` to `4%`.
+  4. **Link-5 wrist-cylinder bin avoidance & bin-clear dustpan lock (`sweeplib.py`, `grasp_dustpan.py`):** checks TCP and wrist/link-5 (`p_tcp - 0.16 * R[:, 2]`) cylinder clearance against `bin_container`, pairs thin-face radial rescue with polar tuck-then-rotate left-arm transits, raises dustpan hover to `0.995 m` near the bin, and widens alignment clearance (`>= 0.23 m`).
+  5. **2-pass tight pre-corralling (`pre_corral.py`):** gathers reachable scraps tightly into `(0.510, 0.068)` before grasping the dustpan, cutting median winning teacher episode length from `2,134` to `1,781` steps.
+  6. **Demo curation & training:** `1,350` clean + `450` action-noise (`0.004` rad) strict quality-gated demonstrations (`<= 2,450` steps each), trained for `60,000` steps with 3-checkpoint `SWA(55k, 57.5k, 60k)`.
+- **Observed teacher rate (strict quality-gated, seeds `1,000,000..1,000,049`):** `30/50` (`60.0%`, median `1,781` steps, up `+14.0` pts and `-317` steps shorter than `initial`'s `46.0%` / `2,098` steps).

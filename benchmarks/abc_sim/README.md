@@ -29,10 +29,10 @@ Run from the repository root (`--dry-run` previews every command first):
 # Smoke-check the environment and final privileged code
 "$PY" scripts/check_env.py --setting "$S" --n 3 --dry-run
 
-# Collect and render the final demonstrations (1,200 clean + 300 with 0.004 rad noise)
+# Collect and render the final demonstrations (1,350 clean + 450 with 0.004 rad noise, <= 2,450 steps)
 "$PY" scripts/collect.py --setting "$S" --out data/sweep --workers 32 --dry-run
 
-# Train ABC-DiT (40,000 steps + SWA over 35k/37.5k/40k; pass _num_processes=6 on 6 GPUs)
+# Train ABC-DiT (60,000 steps + SWA over 55k/57.5k/60k; pass _num_processes=6 on 6 GPUs)
 "$PY" scripts/train.py --setting "$S" --data data/sweep --out runs/sweep \
   --opt _num_processes=6 --dry-run
 
@@ -57,10 +57,10 @@ OFFICIAL="$ABC_ROOT/cache/finetuned_sim/sim_sweep_away_paper_scraps_from_the_tab
 
 | Column | Held-out success (200 scenes) | 2-scrap | 3-scrap | 4-scrap |
 |---|---:|---:|---:|---:|
-| Privileged code (`final`) | 185/200 (92.5%) | 76/77 | 54/59 | 55/64 |
-| Benchmark data (Official 25k) | 95/200 (47.5%) | 47/77 | 33/59 | 15/64 |
-| Initial code (`20000.pt`) | 123/200 (61.5%) | 56/77 | 31/59 | 36/64 |
-| **Final code (`swa.pt`)** | **194/200 (97.0%)** | **74/77** | **58/59** | **62/64** |
+| Privileged code (`final`, quality-gated) | 101/200 (50.5%) | 44/77 | 33/59 | 24/64 |
+| Benchmark data (Official 25k) | 103/200 (51.5%) | 47/77 | 37/59 | 19/64 |
+| Initial code (`20000.pt`) | 34/200 (17.0%) | 19/77 | 10/59 | 5/64 |
+| **Final code (`swa.pt`)** | **135/200 (67.5%)** | **62/77** | **46/59** | **27/64** |
 
 See [`privileged_code/abc_sim_sweep_dit/CHANGES.md`](../../privileged_code/abc_sim_sweep_dit/CHANGES.md)
 for the full breakdown and paired bootstrap intervals.

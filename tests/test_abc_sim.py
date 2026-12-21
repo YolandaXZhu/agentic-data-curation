@@ -79,7 +79,7 @@ def test_collection_isolates_graph_writes_and_reports_initial_size(tmp_path, mon
 
 def test_collection_rejects_evaluation_seeds_and_extended_horizon(tmp_path, monkeypatch):
     (tmp_path / "workflow.json").write_text("{}")
-    for opts in (["--seed-start", "2100184"], ["--check", "--seeds", "2000010"], ["--horizon", "3500"]):
+    for opts in (["--seed-start", "2100184"], ["--check", "--seeds", "2000010"], ["--horizon", "4000"]):
         monkeypatch.setattr(sys, "argv", ["collect.py", "sweep", str(tmp_path), "1", str(tmp_path / "demo.hdf5"),
                                          "--workers", "1", *opts])
         with pytest.raises(SystemExit):
@@ -248,10 +248,10 @@ def test_training_never_rounds_or_overrides_global_batch(tmp_path):
 
 def test_prepared_cache_cannot_bypass_teacher_horizon(tmp_path):
     src = tmp_path / "source"
-    write_abc_episode(src / "train_sim/episode_000000", states=np.zeros((1801, 14)), actions=np.zeros((1801, 14)),
+    write_abc_episode(src / "train_sim/episode_000000", states=np.zeros((3541, 14)), actions=np.zeros((3541, 14)),
                       frames_by_cam=None, task_name="sim_sweep_away_paper_scraps_from_the_table",
                       instruction="sweep", seed=3_000_001, skip_video=True)
-    with pytest.raises(ValueError, match="1800"):
+    with pytest.raises(ValueError, match="3540"):
         abc_train.stage_cache([src], tmp_path / "cache", tmp_path / "model.pt", "model.pt")
 
 

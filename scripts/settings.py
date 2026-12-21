@@ -195,12 +195,13 @@ SETTINGS = {
         steps=100_000, seed=101, checkpoint="last", actions_per_chunk=None),
     "abc_sim_sweep_dit": dict(
         # ABC-Sim (amazon-far/abc) single-task: sweep away paper scraps from table, ABC-DiT finetune from
-        # abc_dit_xl_200k_model.pt; 1,500 demos (80% clean + 20% 0.004 rad recovery noise), 40k steps + SWA(35k,37.5k,40k).
+        # abc_dit_xl_200k_model.pt; 1,800 demos (75% clean + 25% 0.004 rad recovery noise), 60k steps + 3-ckpt SWA(55k..60k).
         bench="abc_sim", task="sweep_away_paper_scraps_from_table", policy="abc_dit",
-        parts=[dict(n=1200, noise=0.0), dict(n=300, noise=0.004)],
+        parts=[dict(n=1350, noise=0.0), dict(n=450, noise=0.004)],
+        collect_flags=["--horizon", "2450"],
         prepare=["{py} -m benchmarks.abc_sim.prepare_abc {d} --workers {workers}"], train_input="abc",
-        opts=["_save_freq=2500", "swa_ckpts=35000,37500,40000", "compile=true", "fused_adam=true"],
-        steps=40_000, seed=101, checkpoint="swa", actions_per_chunk=15, eval_n=200,
+        opts=["_save_freq=2500", "swa_ckpts=55000,57500,60000", "compile=true", "fused_adam=true"],
+        steps=60_000, seed=101, checkpoint="swa", actions_per_chunk=15, eval_n=200,
         columns={"benchmark_data": dict(checkpoint=25_000), "initial_code": dict(checkpoint=20_000)}),
 }
 

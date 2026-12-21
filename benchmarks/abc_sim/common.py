@@ -52,7 +52,7 @@ TASKS: dict[str, dict[str, Any]] = {
         "abc_task": "sweep_away_paper_scraps_from_table",
         "dataset_task_name": "sim_sweep_away_paper_scraps_from_the_table",
         "prompt": "sim sweep away paper scraps from the table",
-        "horizon": 1800,
+        "horizon": DEFAULT_NUM_CHUNKS * DEFAULT_EXECUTE_CHUNK_DIM,
     },
 }
 

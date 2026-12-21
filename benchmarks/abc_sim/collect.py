@@ -282,6 +282,9 @@ def _run_one(
             "states": [],
             "obs_states": [],
             "perturbed": [],
+            "min_bin_up_z": 1.0,
+            "max_brush_z": 0.0,
+            "max_dustpan_z": 0.0,
         }
 
         def _pre_step_observer(_env, _action):
@@ -292,13 +295,28 @@ def _run_one(
             rec["step_index"].append(idx)
             rec["perturbed"].append(1 if perturber.perturbed_now else 0)
 
-        # Capture pre-step state right before each advance via wrapping _advance
+        import mujoco
+
+        _bin_bid = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_BODY, "bin_container")
+        _br_bid = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_BODY, "brush")
+        _dp_bid = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_BODY, "dustpan")
+
+        # Capture pre-step state right before each advance via wrapping _advance;
+        # append only after orig_advance() succeeds so EpisodeOver never leaves a duplicate entry.
         orig_advance = env._advance
 
         def _recording_advance():
-            rec["states"].append(np.concatenate([[env.data.time], env.data.qpos, env.data.qvel]).copy())
-            rec["obs_states"].append(np.asarray(env.abc.get_state(), dtype=np.float32).copy())
+            st = np.concatenate([[env.data.time], env.data.qpos, env.data.qvel]).copy()
+            ob = np.asarray(env.abc.get_state(), dtype=np.float32).copy()
             orig_advance()
+            rec["states"].append(st)
+            rec["obs_states"].append(ob)
+            if _bin_bid >= 0:
+                rec["min_bin_up_z"] = min(rec["min_bin_up_z"], float(env.data.xmat[_bin_bid].reshape(3, 3)[2, 1]))
+            if _br_bid >= 0:
+                rec["max_brush_z"] = max(rec["max_brush_z"], float(env.data.xpos[_br_bid][2]))
+            if _dp_bid >= 0:
+                rec["max_dustpan_z"] = max(rec["max_dustpan_z"], float(env.data.xpos[_dp_bid][2]))
 
         env._advance = _recording_advance  # type: ignore[method-assign]
         env.add_step_observer(_pre_step_observer)
@@ -331,11 +349,53 @@ def _run_one(
             except EpisodeOver:
                 break
 
+        success = bool(env.task_completed())
+        # For sweep_away_paper_scraps_from_table, let the final poured scrap settle cleanly into the
+        # bottom of the bin and verify strict non-exploit quality (upright bin, all scraps truly inside
+        # after settling, and genuine brush + dustpan tool use) before accepting a demo.
+        if success and meta["abc_task"] == "sweep_away_paper_scraps_from_table":
+            env.end_on_success = False
+            settle_until = min(env.max_steps, env._sim_step_count + 18)
+            rec["current"] = "hold (settle)"
+            while env._sim_step_count < settle_until:
+                try:
+                    env._step_once()
+                except EpisodeOver:
+                    break
+            final_info = env.bus.call(env._eval_task_info)
+            b_pos = env.data.xpos[_bin_bid].copy()
+            b_mat = env.data.xmat[_bin_bid].reshape(3, 3).copy()
+            bin_up_z = float(b_mat[2, 1])
+            r_bin = float(final_info.get("bin_radius", 0.087))
+            y_lo = float(final_info.get("bin_bottom_y", -0.083))
+            y_hi = float(final_info.get("bin_top_y", 0.118))
+            active = list(final_info.get("active_scraps", []))
+            outside = []
+            for s in active:
+                sid = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_BODY, s)
+                sp = env.data.xpos[sid]
+                rel = b_mat.T @ (sp - b_pos)
+                if not (
+                    float(np.hypot(rel[0], rel[2])) <= r_bin - 0.002
+                    and (y_lo - 0.005) <= float(rel[1]) <= (y_hi - 0.005)
+                ):
+                    outside.append(s)
+            reasons = []
+            if rec["min_bin_up_z"] < 0.94 or bin_up_z < 0.985:
+                reasons.append(f"bin_tilted(min_up={rec['min_bin_up_z']:.3f},end_up={bin_up_z:.3f})")
+            if not bool(final_info.get("success")) or outside:
+                reasons.append(f"scraps_not_settled_in_bin({outside})")
+            if rec["max_brush_z"] < 0.90 or rec["max_dustpan_z"] < 0.95:
+                reasons.append(f"tools_not_used(br={rec['max_brush_z']:.2f},dp={rec['max_dustpan_z']:.2f})")
+            if reasons:
+                success = False
+                err = "quality_gate: " + "; ".join(reasons)
+
         n_steps = len(env.actions)
         return {
             "seed": int(seed),
             "task": meta["abc_task"],
-            "success": bool(env.task_completed()),
+            "success": success,
             "reward": float(env.best_reward),
             "graph_steps": int(graph_steps),
             "num_samples": int(n_steps),

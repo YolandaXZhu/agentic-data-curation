@@ -2,7 +2,7 @@
   "schema_version": "agent2policy-task/2",
   "id": "abc_sim_sweep_away_paper_scraps_from_table",
   "language_description": "Bimanual paper-scrap clearing in ABC-Sim (amazon-far/abc, two I2RT YAM 6-DoF arms with parallel grippers in CPU MuJoCo 3.8): 2 to 4 crumpled paper scraps, a bin container, a brush, and a dustpan are placed on the table at randomized poses and scales.",
-  "goal": "Place all active paper scraps on the table into the bin container so that ABC-Sim's native SweepEvaluator reports ever_success = True within the episode horizon.",
+  "goal": "Grasp the brush and dustpan, sweep all active crumpled paper scraps from the tabletop into the dustpan, and dump them into the bin container (using the brush and dustpan rather than picking scraps directly by hand) so that ABC-Sim's native SweepEvaluator reports ever_success = True within the episode horizon.",
   "environment": {
     "benchmark": "ABC-Sim (amazon-far/abc)",
     "benchmark_package": "abc_sim",
@@ -36,12 +36,12 @@
       "development": {
         "seed_start": 9000000,
         "num_trials": 100,
-        "horizon": 1800
+        "horizon": 3540
       },
       "final": {
         "seed_start": 9100000,
         "num_trials": 200,
-        "horizon": 1800
+        "horizon": 3540
       }
     }
   }

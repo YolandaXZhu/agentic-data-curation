@@ -35,10 +35,10 @@ Every training, and so every submitted policy, uses at most 3,000 demonstrations
 ## TASK
 
 - **Robot and scene:** two I2RT YAM 6-DoF arms with parallel grippers in ABC-Sim (`amazon-far/abc`, CPU MuJoCo 3.8), task `sweep_away_paper_scraps_from_table`.
-- **Task goal:** place all active crumpled paper scraps from the tabletop into the bin container.
+- **Task goal:** grasp the brush and dustpan, sweep all active crumpled paper scraps from the tabletop into the dustpan, and dump them into the bin container. Do not directly pinch/pick up paper scraps with the grippers to bypass the brush and dustpan.
 - **Randomization:** each episode randomizes the number of active scraps (2, 3, or 4), object poses, orientations, and scales for the scraps, bin container, brush, and dustpan via ABC-Sim's `SweepRandomizer`.
 - **Success check:** ABC-Sim's native `SweepEvaluator` reporting `ever_success = True` (all active scraps inside the bin container) at any control step.
-- **Episode length:** up to 236 chunks x 15 actions = 3,540 control steps (~118 s at 30 Hz) during policy evaluation; privileged code runs up to 1,800 control steps.
+- **Episode length:** up to 236 chunks x 15 actions = 3,540 control steps (~118 s at 30 Hz) for both policy evaluation and privileged code.
 
 ## POLICY_IO
 

@@ -1,10 +1,102 @@
 {
   "version": 3,
-  "meta": {"name":"paper_transfer","graph_profile":"hybrid","description":"Select an arm with a feasible pickup and deposit, then retry misses from a new angle."},
-  "nodes": {
-    "clear_bin_area":{"type":"script","script":"scripts/transfer.py","inputs":{}},
-    "done":{"type":"end","status":"success"}
+  "meta": {
+    "name": "brush_dustpan_sweep",
+    "graph_profile": "hybrid",
+    "description": "Park bin upright, grasp brush (left) and dustpan (right), corral scraps to a fixed flush-lip station, sweep into dustpan, and pour into bin."
   },
-  "edges":[["START","clear_bin_area"],["clear_bin_area","done"]],
-  "conditional_edges":{}
+  "nodes": {
+    "park_bin": {
+      "type": "script",
+      "script": "scripts/park_bin.py",
+      "inputs": {}
+    },
+    "grasp_brush": {
+      "type": "script",
+      "script": "scripts/grasp_brush.py",
+      "inputs": {
+        "br_scale": {
+          "$ref": "park_bin.br_scale"
+        }
+      }
+    },
+    "pre_corral": {
+      "type": "script",
+      "script": "scripts/pre_corral.py",
+      "inputs": {
+        "br_scale": {
+          "$ref": "park_bin.br_scale"
+        }
+      }
+    },
+    "grasp_dustpan": {
+      "type": "script",
+      "script": "scripts/grasp_dustpan.py",
+      "inputs": {
+        "dp_scale": {
+          "$ref": "park_bin.dp_scale"
+        },
+        "z_dp_rest": {
+          "$ref": "park_bin.z_dp_rest"
+        }
+      }
+    },
+    "sweep_and_pour": {
+      "type": "script",
+      "script": "scripts/sweep_and_pour.py",
+      "inputs": {
+        "br_scale": {
+          "$ref": "park_bin.br_scale"
+        },
+        "dp_scale": {
+          "$ref": "park_bin.dp_scale"
+        },
+        "z_dp_rest": {
+          "$ref": "park_bin.z_dp_rest"
+        }
+      }
+    },
+    "done": {
+      "type": "end",
+      "status": "success"
+    },
+    "fail": {
+      "type": "end",
+      "status": "failure"
+    }
+  },
+  "edges": [
+    [
+      "START",
+      "park_bin"
+    ],
+    [
+      "park_bin",
+      "grasp_brush"
+    ],
+    [
+      "pre_corral",
+      "grasp_dustpan"
+    ],
+    [
+      "sweep_and_pour",
+      "done"
+    ]
+  ],
+  "conditional_edges": {
+    "grasp_brush": {
+      "router_field": "route",
+      "mapping": {
+        "ok": "pre_corral",
+        "failed": "fail"
+      }
+    },
+    "grasp_dustpan": {
+      "router_field": "route",
+      "mapping": {
+        "ok": "sweep_and_pour",
+        "failed": "fail"
+      }
+    }
+  }
 }

@@ -30,7 +30,7 @@ ARM_DOF = 6
 ARMS = ("left", "right")
 CAMERAS = ("top", "left", "right")
 IMAGE_HW = (168, 224)
-MAX_STEPS_DEFAULT = 1800  # GaP privileged-code horizon; policy eval uses 236 * 15 = 3540 steps
+MAX_STEPS_DEFAULT = 3540  # official ABC-Sim sweep horizon (236 * 15 = 3540 control steps at 30 Hz)
 DEFAULT_TCP_OFFSET = np.array([0.0, 0.0, 0.135], dtype=np.float64)
 
 
