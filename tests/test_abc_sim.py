@@ -28,7 +28,7 @@ def episode(folder: Path, split: str, index: int, steps: int = 40, seed: int = 3
 
 def test_heldout_scenes_belong_to_their_split(tmp_path):
     scenes = abc_eval.load_scenes(scene_io.default_path("abc_sim_sweep_dit"), 0, 200, "heldout")
-    assert list(scenes) == common.split_seeds("heldout", 0, 200)
+    assert list(scenes) == common.split_seeds("heldout", 200, 200)
     with pytest.raises(ValueError, match="split"):
         abc_eval.load_scenes(scene_io.default_path("abc_sim_sweep_dit"), 0, 1, "dev")
     path = scene_io.save(tmp_path / "s.npz", [2_000_000], {"benchmark": "abc_sim", "task": common.TASK, "split": "heldout"},

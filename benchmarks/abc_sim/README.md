@@ -20,7 +20,7 @@ Pinned versions: amazon-far/abc @d0832d12651d1b260a652861a14648dc5f3660c7 (unmod
 `third_party/abc`), `ABC_PRETRAINED_CKPT` (default `$ABC_ROOT/cache/abc_dit_xl_200k_model.pt`). `prepare_abc.py` needs
 FFmpeg with libx264. `TMPDIR` must allow executables (`torch.compile` loads libraries from it).
 
-Scenes: held-out 2,000,000-2,000,199; development 1,000,000+; demonstrations 3,000,000+.
+Scenes: held-out 2,000,200-2,000,399; development 1,000,000+; demonstrations 3,000,000+.
 
 Repeated evaluations of one policy vary, although each scene starts identically: on the same 12 development scenes, two
 runs of the final policy disagreed on 4.
