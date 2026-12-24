@@ -424,11 +424,7 @@ def build_select(cfg, tm, a):
         return body, {}, f"data/{name}", {"slots": 0, "cpus": 1}
     if (ROOT / "data" / src / "demo.hdf5").exists() and not (tf == "lerobot" and lr_src.exists()):
         body = f"mkdir -p {out} && {helper(cfg, 'mix.py')} {out}/demo.hdf5 {ROOT}/data/{src}/demo.hdf5@{spec} --stats {out}/demo_stats.json"
-        if tf == "abc" and (ROOT / "data" / src / "abc" / "train_sim").is_dir():
-            body += (f" && {cfg['python']} -m benchmarks.abc_sim.select_episodes "
-                     f"{ROOT}/data/{src}/abc {out}/abc --keep {spec} --stats {out}/demo_stats.json")
-            prep = ""
-        elif tf.endswith(".hdf5") and tf != "demo.hdf5":   # e.g. the rendered images: the same demos, no re-render
+        if tf.endswith(".hdf5") and tf != "demo.hdf5":   # e.g. the rendered images: the same demos, no re-render
             body += f" && {helper(cfg, 'mix.py')} {out}/{tf} {ROOT}/data/{src}/{tf}@{spec}"
             prep = ""
         else:

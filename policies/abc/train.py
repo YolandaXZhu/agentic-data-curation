@@ -1,11 +1,8 @@
-"""Train ABC-DiT (amazon-far/abc) with ADC's fixed per-task sim finetuning recipe.
+"""Train ABC-DiT with amazon-far/abc's own train.py and the fixed recipe policies/recipes/abc_dit_sim_task.yaml.
 
-Invoked by ``policies/train.py --policy abc_dit --data DIR[,DIR2,...] --out RUN_DIR --steps S --seed K``.
-
-Stages a zero-copy symlinked cache under ``RUN_DIR/_cache/{train_sim,val_sim}`` combining all input
-``--data`` directories and symlinking the pretrained checkpoint ``abc_dit_xl_200k_model.pt``, then launches
-``amazon-far/abc/train.py`` (single-GPU or ``torchrun --standalone --nproc-per-node N``).
-Checkpoints are written to ``RUN_DIR/checkpoints/<step>.pt`` and ``RUN_DIR/checkpoints/last.pt``.
+Called by ``policies/train.py --policy abc_dit --data DIR[,DIR2] --out RUN --steps S --seed K``. The prepared
+episodes (``DIR/abc``) and the pretrained checkpoint are linked into ``RUN/_cache``; checkpoints are written to
+``RUN/checkpoints/<step>.pt``. ``--opt swa_ckpts=A,B,C`` averages the weights of those steps into ``swa.pt``.
 """
 from __future__ import annotations
 
@@ -15,317 +12,108 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
 REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from benchmarks.abc_sim.common import TASKS, abc_repo_path, default_pretrained_ckpt  # noqa: E402
+from benchmarks.abc_sim.common import DATASET_TASK, HORIZON, abc_repo_path, default_pretrained_ckpt  # noqa: E402
 
-RECIPE_PATH = REPO / "policies" / "recipes" / "abc_dit_sim_task.yaml"
+RECIPE = REPO / "policies" / "recipes" / "abc_dit_sim_task.yaml"
+OPTIONS = {"_num_processes", "_save_freq", "num_workers", "val_batches", "compile", "fused_adam", "swa_ckpts", "pretrained_ckpt"}
+#: recipe keys whose train.py flag has another name
+FLAGS = {"learning_rate": "optim.learning-rate", "lr_warmup_steps": "optim.lr-warmup-steps", "weight_decay": "optim.weight-decay",
+         "adam_beta1": "optim.adam-beta1", "adam_beta2": "optim.adam-beta2", "max_grad_norm": "optim.max-grad-norm",
+         "max_action_prefix": "flow.max-action-prefix", "prefix_noise_scale": "flow.prefix-noise-scale"}
 
 
-def load_recipe() -> dict[str, Any]:
+def load_recipe() -> dict:
     import yaml
 
-    return yaml.safe_load(RECIPE_PATH.read_text())
+    return yaml.safe_load(RECIPE.read_text())
 
 
-def parse_opts(opt_list: list[str] | None) -> dict[str, str]:
-    out: dict[str, str] = {}
-    for item in opt_list or []:
-        if "=" not in item:
-            raise ValueError(f"--opt expects KEY=VALUE, got {item!r}")
-        k, v = item.split("=", 1)
-        out[k.strip()] = v.strip()
-    return out
+def link_cache(data_dirs: list[Path], cache: Path, pretrained: Path, name: str) -> dict[str, int]:
+    """Link the episodes of every data folder into one cache. Returns the number of episodes per split."""
+    if cache.exists():
+        raise ValueError(f"choose a new run folder: {cache} exists")
+    counts = {}
+    for split in ("train_sim", "val_sim"):
+        (cache / split).mkdir(parents=True)
+        for i, folder in enumerate(data_dirs):
+            for episode in sorted((folder / "abc" / split).glob("episode_*")):
+                meta = json.loads((episode / "episode_metadata.json").read_text())
+                if meta["task_name"] != DATASET_TASK or not 0 < meta["num_steps"] <= HORIZON:
+                    raise ValueError(f"{episode}: expected {DATASET_TASK} with 1..{HORIZON} steps")
+                if 1_000_000 <= meta["seed"] < 3_000_000:
+                    raise ValueError(f"{episode}: seed {meta['seed']} is reserved for evaluation")
+                (cache / split / f"s{i}_{episode.name}").symlink_to(episode.resolve())
+        counts[split] = len(list((cache / split).iterdir()))
+        if not counts[split]:
+            raise ValueError(f"no {split} episodes in {', '.join(map(str, data_dirs))}")
+    (cache / name).symlink_to(pretrained)
+    return counts
 
 
-def resolve_num_processes(opt_val: str | None) -> int:
-    if not opt_val or opt_val == "1":
-        return 1
-    if opt_val == "auto":
-        vis = os.environ.get("CUDA_VISIBLE_DEVICES", "")
-        devs = [d for d in vis.split(",") if d.strip()]
-        return max(1, len(devs))
-    return int(opt_val)
-
-
-def stage_cache(data_dirs: list[Path], cache_dir: Path, pretrained_ckpt: Path, ckpt_name: str) -> dict[str, int]:
-    """Build a zero-copy symlinked ABC cache combining one or more prepared abc/ directories."""
-    if cache_dir.exists() and any(cache_dir.iterdir()):
-        raise ValueError(f"training cache is not empty; choose a new run directory: {cache_dir}")
-    train_out = cache_dir / "train_sim"
-    val_out = cache_dir / "val_sim"
-    horizons = {task["dataset_task_name"]: task["horizon"] for task in TASKS.values()}
-    datasets = set()
-    splits = {train_out: {}, val_out: {}}
-    seeds = {train_out: set(), val_out: set()}
-    for src_i, d in enumerate(data_dirs):
-        root = d / "abc" if (d / "abc" / "train_sim").is_dir() else d
-        tr = root / "train_sim"
-        va = root / "val_sim"
-        if not tr.is_dir():
-            raise FileNotFoundError(f"ABC dataset directory missing train_sim/: {root}")
-        for source, dest in ((tr, train_out), (va, val_out)):
-            if not source.is_dir():
-                continue
-            for ep in sorted(source.iterdir()):
-                if not (ep / "states_actions.bin").is_file():
-                    continue
-                meta = json.loads((ep / "episode_metadata.json").read_text())
-                datasets.add(meta["task_name"])
-                if len(datasets) != 1:
-                    raise ValueError("sim_task requires a single dataset task")
-                horizon = horizons[meta["task_name"]]
-                if not 0 < meta["num_steps"] <= horizon:
-                    raise ValueError(f"{ep}: expected 1..{horizon} teacher steps")
-                if 1_000_000 <= meta.get("seed", -1) < 3_000_000:
-                    raise ValueError(f"{ep}: evaluation seeds are reserved")
-                splits[dest][f"s{src_i}_{ep.name}"] = ep.resolve()
-                if "seed" in meta:
-                    seeds[dest].add(meta["seed"])
-
-    n_train, n_val = len(splits[train_out]), len(splits[val_out])
-    if n_train == 0:
-        raise ValueError(f"no training episodes found in {data_dirs}")
-    if n_val == 0:
-        raise ValueError("missing validation episodes: prepare a separate val_sim split")
-    shared = set(splits[train_out].values()).intersection(splits[val_out].values())
-    # prepare_abc aliases the only demo in a one-episode smoke run.
-    smoke = n_train == n_val == 1 and bool(shared)
-    if not smoke and (shared or seeds[train_out] & seeds[val_out]):
-        raise ValueError("training and validation splits share episodes or scene seeds")
-    if n_train + n_val > 3000:
-        raise ValueError("ABC-DiT training is limited to 3000 demonstrations")
-
-    for dest, episodes in splits.items():
-        dest.mkdir(parents=True, exist_ok=True)
-        for name, path in episodes.items():
-            (dest / name).symlink_to(path)
-    if pretrained_ckpt.exists():
-        (cache_dir / ckpt_name).symlink_to(pretrained_ckpt.resolve())
-    return {"train_episodes": n_train, "val_episodes": n_val}
-
-
-def choose_ckpt_every(steps: int, default_every: int) -> int:
-    """Choose a checkpoint interval that divides `steps` so the final step is always saved.
-
-    ``abc_minimal/train_loop.py`` only saves when ``global_step % ckpt_every == 0``.
-    """
-    steps = max(1, int(steps))
-    default_every = max(1, int(default_every))
-    if steps % default_every == 0:
-        return default_every
-    g = math.gcd(steps, default_every)
-    if g >= max(1, steps // 10):
-        return g
-    return steps
-
-
-def scaled_warmup(steps: int, stock_steps: int, stock_warmup: int) -> int:
-    """Scale warmup down proportionally for short probe runs; keep stock_warmup at or above stock_steps."""
-    if steps >= stock_steps:
-        return int(stock_warmup)
-    return max(1, min(steps, int(round(stock_warmup * (steps / max(1, stock_steps))))))
-
-
-def average_checkpoints(paths: list[Path], out_path: Path) -> Path:
-    """Average model weights across checkpoints from the same training run (SWA) and save out_path."""
-    import numpy as np
+def average_checkpoints(paths: list[Path], out: Path) -> None:
+    """Save the mean of the checkpoints' weights (everything else is the last checkpoint's)."""
     import torch
 
-    if len(paths) < 2:
-        raise ValueError("SWA requires at least two checkpoints")
-    acc: dict[str, Any] = {}
-    template: dict[str, Any] | None = None
-    for i, path in enumerate(paths):
+    total = None
+    for path in paths:
         ckpt = torch.load(path, map_location="cpu", weights_only=False, mmap=True)
-        sd = ckpt["model"]
-        if i == 0:
-            template = {k: v for k, v in ckpt.items() if k not in ("model", "optimizer", "scheduler")}
-            acc = {
-                k: t.detach().to(torch.float64).clone() if t.is_floating_point() else t.detach().clone()
-                for k, t in sd.items()
-            }
-        else:
-            if "norm_stats" in template and "norm_stats" in ckpt:
-                for nk, nv in template["norm_stats"].items():
-                    cv = ckpt["norm_stats"][nk]
-                    if isinstance(nv, dict):
-                        for sk, sv in nv.items():
-                            if not np.array_equal(np.asarray(sv), np.asarray(cv[sk])):
-                                raise ValueError(f"norm_stats mismatch in {path}")
-                    elif not np.array_equal(np.asarray(nv), np.asarray(cv)):
-                        raise ValueError(f"norm_stats mismatch in {path}")
-            for k, t in sd.items():
-                if t.is_floating_point():
-                    acc[k].add_(t.detach().to(torch.float64))
-        del ckpt, sd
-    ref_sd = torch.load(paths[-1], map_location="cpu", weights_only=False, mmap=True)["model"]
-    assert template is not None
-    template["model"] = {
-        k: (t / len(paths)).to(ref_sd[k].dtype) if t.is_floating_point() else t
-        for k, t in acc.items()
-    }
-    template["swa_sources"] = [str(p) for p in paths]
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = out_path.with_suffix(".tmp")
-    torch.save(template, tmp)
-    tmp.replace(out_path)
-    return out_path
+        weights = {k: v.double() if v.is_floating_point() else v.clone() for k, v in ckpt["model"].items()}
+        total = weights if total is None else {k: total[k] + v if v.is_floating_point() else v for k, v in weights.items()}
+    result = {k: v for k, v in ckpt.items() if k not in ("model", "optimizer", "scheduler")}
+    result["model"] = {k: (v / len(paths)).to(ckpt["model"][k].dtype) if v.is_floating_point() else v for k, v in total.items()}
+    result["swa_sources"] = [str(p) for p in paths]
+    torch.save(result, out)
 
 
-def build_command(
-    *,
-    abc_repo: Path,
-    cache_dir: Path,
-    ckpt_dir: Path,
-    steps: int,
-    seed: int,
-    nproc: int,
-    recipe: dict[str, Any],
-    opts: dict[str, str],
-) -> list[str]:
-    allowed = {"_num_processes", "_save_freq", "num_workers", "val_batches", "compile",
-               "fused_adam", "swa_ckpts", "global_batch_size", "pretrained_ckpt"}
-    if unknown := opts.keys() - allowed:
+def build_command(recipe: dict, opts: dict, cache: Path, out: Path, steps: int, seed: int) -> list[str]:
+    if unknown := opts.keys() - OPTIONS:
         raise ValueError(f"unsupported ABC-DiT options: {sorted(unknown)}")
-    global_bs = int(recipe["global_batch_size"])
-    if int(opts.get("global_batch_size", global_bs)) != global_bs:
-        raise ValueError(f"global batch size is fixed at {global_bs}")
-    if nproc < 1 or global_bs % nproc:
-        raise ValueError(f"process count {nproc} must divide global batch size {global_bs} exactly")
-    if not recipe["load_pretrained"] or not recipe["inherit_ckpt_norm_stats"]:
-        raise ValueError("ABC-DiT requires pretrained weights and inherited normalization statistics")
-    per_gpu_bs = global_bs // nproc
-    stock_steps = int(recipe["stock_steps"])
-    warmup = scaled_warmup(steps, stock_steps, int(recipe["lr_warmup_steps"]))
-    ckpt_every = choose_ckpt_every(steps, int(opts.get("_save_freq", recipe["ckpt_every"])))
-    val_every = min(steps, int(recipe["val_every"]))
-    val_batches = int(opts.get("val_batches", recipe["val_batches"]))
-    num_workers = int(opts.get("num_workers", recipe["num_workers"]))
-    compile_flag = str(opts.get("compile", recipe["compile"])).lower() in ("1", "true", "yes")
-    dino_bf16 = recipe["dino_bf16"]
-
-    launcher = Path(__file__).resolve().parent / "_launch_abc.py"
-    if nproc > 1:
-        torchrun = Path(sys.executable).parent / "torchrun"
-        prefix = [str(torchrun) if torchrun.exists() else "torchrun", "--standalone", "--nproc-per-node", str(nproc)]
-    else:
-        prefix = [sys.executable]
-
-    cmd = [
-        *prefix,
-        str(launcher),
-        "--policy",
-        str(recipe["policy"]),
-        "--cache-root",
-        str(cache_dir),
-        "--output-dir",
-        str(ckpt_dir),
-        "--seed",
-        str(int(seed)),
-        "--batch-size",
-        str(per_gpu_bs),
-        "--num-workers",
-        str(num_workers),
-        "--train-steps",
-        str(int(steps)),
-        "--mixture-preset",
-        str(recipe["mixture_preset"]),
-        "--pretrained-ckpt-name",
-        str(recipe["pretrained_ckpt_name"]),
-        "--optim.learning-rate",
-        str(recipe["learning_rate"]),
-        "--optim.lr-warmup-steps",
-        str(warmup),
-        "--optim.weight-decay",
-        str(recipe["weight_decay"]),
-        "--optim.adam-beta1",
-        str(recipe["adam_beta1"]),
-        "--optim.adam-beta2",
-        str(recipe["adam_beta2"]),
-        "--optim.max-grad-norm",
-        str(recipe["max_grad_norm"]),
-        "--flow.max-action-prefix",
-        str(recipe["max_action_prefix"]),
-        "--flow.prefix-noise-scale",
-        str(recipe["prefix_noise_scale"]),
-        "--log-every",
-        str(int(recipe["log_every"])),
-        "--val-every",
-        str(val_every),
-        "--val-batches",
-        str(val_batches),
-        "--ckpt-every",
-        str(ckpt_every),
-    ]
-    cmd.extend(["--load-pretrained", "--inherit-ckpt-norm-stats"])
-    cmd.append("--dino-bf16" if dino_bf16 else "--no-dino-bf16")
-    cmd.append("--compile" if compile_flag else "--no-compile")
-    return cmd
+    r = {**recipe, **{k: opts[k] for k in ("num_workers", "val_batches", "compile") if k in opts}}
+    procs = opts.get("_num_processes", "1")
+    procs = len(os.environ.get("CUDA_VISIBLE_DEVICES", "0").split(",")) if procs == "auto" else int(procs)
+    if r["global_batch_size"] % procs:
+        raise ValueError(f"the batch of {r['global_batch_size']} does not split over {procs} processes")
+    save_every = int(opts.get("_save_freq", r["ckpt_every"]))
+    if steps % save_every:   # train.py saves only at multiples, and the last step must be saved
+        save_every = math.gcd(steps, save_every) if math.gcd(steps, save_every) >= steps // 10 else steps
+    r["lr_warmup_steps"] = max(1, round(r["lr_warmup_steps"] * min(1, steps / r["stock_steps"])))
+    flags = {"policy": r["policy"], "cache-root": cache, "output-dir": out, "seed": seed, "batch-size": r["global_batch_size"] // procs,
+             "num-workers": r["num_workers"], "train-steps": steps, "mixture-preset": r["mixture_preset"],
+             "pretrained-ckpt-name": r["pretrained_ckpt_name"], **{flag: r[key] for key, flag in FLAGS.items()},
+             "log-every": r["log_every"], "val-every": min(steps, r["val_every"]), "val-batches": r["val_batches"],
+             "ckpt-every": save_every}
+    launch = [sys.executable] if procs == 1 else [sys.executable, "-m", "torch.distributed.run", "--standalone",
+                                                  "--nproc-per-node", str(procs)]
+    switches = ["--load-pretrained", "--inherit-ckpt-norm-stats", "--dino-bf16" if r["dino_bf16"] else "--no-dino-bf16",
+                "--compile" if str(r["compile"]).lower() == "true" else "--no-compile"]
+    return [*launch, str(Path(__file__).with_name("_launch_abc.py")),
+            *(str(x) for flag, value in flags.items() for x in (f"--{flag}", value)), *switches]
 
 
 def run(args) -> int:
-    recipe = load_recipe()
-    opts = parse_opts(getattr(args, "opt", []))
-    nproc = resolve_num_processes(opts.get("_num_processes"))
-    out_dir = Path(args.out).resolve()
-    ckpt_dir = out_dir / "checkpoints"
-    cache_dir = out_dir / "_cache"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    ckpt_dir.mkdir(parents=True, exist_ok=True)
-
-    abc_repo = abc_repo_path()
-    if not (abc_repo / "train.py").is_file():
-        raise FileNotFoundError(f"amazon-far/abc train.py not found under {abc_repo} (set $ABC_ROOT or run setup/abc_sim.sh)")
-
-    pretrained = Path(opts["pretrained_ckpt"]).expanduser().resolve() if opts.get("pretrained_ckpt") else default_pretrained_ckpt()
-    if recipe["load_pretrained"] and not pretrained.is_file():
-        raise FileNotFoundError(
-            f"pretrained checkpoint {pretrained} not found; download it once with:\n"
-            f"  {sys.executable} {abc_repo}/prepare.py --pretrained --cache {pretrained.parent}"
-        )
-
-    data_dirs = [Path(p).expanduser().resolve() for p in str(args.data).split(",") if p.strip()]
-    cmd = build_command(
-        abc_repo=abc_repo,
-        cache_dir=cache_dir,
-        ckpt_dir=ckpt_dir,
-        steps=int(args.steps),
-        seed=int(args.seed),
-        nproc=nproc,
-        recipe=recipe,
-        opts=opts,
-    )
-    counts = stage_cache(data_dirs, cache_dir, pretrained, str(recipe["pretrained_ckpt_name"]))
-    meta = {
-        "policy": "abc_dit",
-        "steps": int(args.steps),
-        "seed": int(args.seed),
-        "nproc": nproc,
-        "data": [str(p) for p in data_dirs],
-        "counts": counts,
-        "pretrained_ckpt": str(pretrained),
-        "command": cmd,
-    }
-    (out_dir / "policy.json").write_text(json.dumps(meta, indent=2) + "\n")
-    print(
-        f"[abc_dit] staged {counts['train_episodes']} train / {counts['val_episodes']} val episodes; "
-        f"launching {nproc} proc(s) for {args.steps} steps",
-        flush=True,
-    )
-    env = dict(os.environ)
-    env["ABC_REPO"] = str(abc_repo)
-    env["PYTHONPATH"] = f"{abc_repo}{os.pathsep}{env['PYTHONPATH']}" if env.get("PYTHONPATH") else str(abc_repo)
-    if str(opts.get("fused_adam", "")).lower() in ("1", "true", "yes"):
-        env["ABC_FUSED_ADAM"] = "1"
-    rc = int(subprocess.call(cmd, cwd=str(abc_repo), env=env))
-    if rc == 0 and opts.get("swa_ckpts"):
-        swa_steps = [int(s.strip()) for s in opts["swa_ckpts"].split(",") if s.strip()]
-        swa_paths = [ckpt_dir / f"{s}.pt" for s in swa_steps]
-        average_checkpoints(swa_paths, ckpt_dir / "swa.pt")
-        print(f"[abc_dit] averaged {swa_steps} -> {ckpt_dir / 'swa.pt'}", flush=True)
-    return rc
+    recipe, opts = load_recipe(), dict(item.split("=", 1) for item in args.opt or [])
+    out, repo = Path(args.out).resolve(), abc_repo_path()
+    pretrained = Path(opts["pretrained_ckpt"]).resolve() if "pretrained_ckpt" in opts else default_pretrained_ckpt()
+    if not (repo / "train.py").is_file():
+        raise FileNotFoundError(f"no amazon-far/abc checkout at {repo} (run setup/abc_sim.sh or set $ABC_ROOT)")
+    if not pretrained.is_file():
+        raise FileNotFoundError(f"no {recipe['pretrained_ckpt_name']} at {pretrained}; download it with\n"
+                                f"  {sys.executable} {repo}/prepare.py --pretrained --cache {pretrained.parent}")
+    checkpoints = out / "checkpoints"
+    command = build_command(recipe, opts, out / "_cache", checkpoints, int(args.steps), int(args.seed))
+    data = [Path(d).resolve() for d in args.data.split(",") if d]
+    counts = link_cache(data, out / "_cache", pretrained, recipe["pretrained_ckpt_name"])
+    checkpoints.mkdir(exist_ok=True)
+    (out / "policy.json").write_text(json.dumps({"policy": "abc_dit", "steps": args.steps, "seed": args.seed, "data": list(map(str, data)),
+                                                 "episodes": counts, "command": command}, indent=2) + "\n")
+    env = {**os.environ, "ABC_REPO": str(repo), "PYTHONPATH": os.pathsep.join(filter(None, [str(repo), os.environ.get("PYTHONPATH")])),
+           "ABC_FUSED_ADAM": str(int(opts.get("fused_adam") == "true"))}
+    code = subprocess.call(command, cwd=repo, env=env)
+    if code == 0 and "swa_ckpts" in opts:
+        average_checkpoints([checkpoints / f"{step}.pt" for step in opts["swa_ckpts"].split(",")], checkpoints / "swa.pt")
+    return code

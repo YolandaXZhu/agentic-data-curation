@@ -43,6 +43,8 @@ IMAGE_HW = (480, 640)
 #: x = 0.064 .. 0.154 m; the fingertips end at 0.154).
 TCP_OFFSET = np.array([0.13, 0.0, 0.0])
 FINGERTIP_X = 0.154
+HOME_Q = np.array([0.0, -0.96, 1.16, 0.0, -0.3, 0.0])     # gym-aloha START_ARM_POSE (per arm)
+JOINTS = ("waist", "shoulder", "elbow", "forearm_roll", "wrist_angle", "wrist_rotate")
 OBJECTS = {"insertion": ("peg", "socket"), "transfer_cube": ("box",)}
 
 
@@ -102,6 +104,14 @@ def _wxyz_from_mat(R: np.ndarray) -> np.ndarray:
 class AlohaGapEnv:
     """One ALOHA sim (ACT sim_env) episode as GaP's Connector sees it."""
 
+    # what another two-arm simulator on this facade replaces (sims/abc_sim)
+    EpisodeOver = EpisodeOver
+    control_hz = CONTROL_HZ
+    home_q = (HOME_Q, HOME_Q)
+    tcp_offsets = (TCP_OFFSET, TCP_OFFSET)
+    arm_joint_names = (JOINTS, JOINTS)
+    video_camera = "angle"
+
     def __init__(self, task: str = "insertion", *, max_steps: int | None = None,
                  cameras: tuple[str, ...] = CAMERAS, render: bool = True, segmentation: bool = False,
                  image_hw: tuple[int, int] = IMAGE_HW, end_on_success: bool = True) -> None:
@@ -143,7 +153,7 @@ class AlohaGapEnv:
         self.max_reward = float(self.act.task.max_reward)
         body = lambda n: int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n))  # noqa: E731
         joint = lambda n: int(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n))  # noqa: E731
-        names = ("waist", "shoulder", "elbow", "forearm_roll", "wrist_angle", "wrist_rotate")
+        names = JOINTS
         self.gripper_body = [body(f"vx300s_{s}/gripper_link") for s in ARMS]
         self.base_body = [body(f"vx300s_{s}") for s in ARMS]
         self.arm_qadr = [np.array([m.jnt_qposadr[joint(f"vx300s_{s}/{n}")] for n in names]) for s in ARMS]
@@ -292,7 +302,7 @@ class AlohaGapEnv:
     def tcp_pose(self, arm_id: int) -> tuple[np.ndarray, np.ndarray]:
         b = self.gripper_body[int(arm_id)]
         R = self.data.xmat[b].reshape(3, 3)
-        return self.data.xpos[b] + R @ TCP_OFFSET, R.copy()
+        return self.data.xpos[b] + R @ self.tcp_offsets[int(arm_id)], R.copy()
 
     def get_proprioception(self) -> dict[str, Any]:
         return self.bus.call(self._proprio)
@@ -355,6 +365,10 @@ class AlohaGapEnv:
         block["pose_mat"] = T
         return block
 
+    def render_rgb(self, cam: str, height: int, width: int) -> np.ndarray:
+        """Owner thread. One RGB image at the given size."""
+        return self.physics.render(height=height, width=width, camera_id=cam)
+
     def object_poses(self) -> dict[str, list[float]]:
         """Privileged: the task objects' world poses (evaluator/evidence only)."""
         return self.bus.call(lambda: {n: np.concatenate([self.data.xpos[b], self.data.xquat[b]]).tolist()
@@ -377,7 +391,7 @@ class AlohaGapEnv:
                 "max_reward": self.max_reward, "steps": self._sim_step_count}
 
     def get_latency_info(self) -> dict[str, Any]:
-        return {"control_steps": self._sim_step_count, "control_freq": float(CONTROL_HZ)}
+        return {"control_steps": self._sim_step_count, "control_freq": float(self.control_hz)}
 
     def close(self) -> None:
         try:

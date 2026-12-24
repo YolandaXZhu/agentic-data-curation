@@ -4,19 +4,35 @@
 |---:|---:|---:|---:|
 | 50.5 | 51.5 | 17.0 | **67.5** |
 
-Held-out success (%) on 200 frozen held-out scenes (`evaluation/heldout_scenes/abc_sim_sweep_dit.npz`,
-seeds `2,000,000-2,000,199`, `scene_mismatches = 0`, SHA-256 `bb919bae56c3588f9bcca929a3971e6854dd05eb91c359deacebd11c65d2d5f0`):
-- **Final privileged code (`final/`, strict quality-gated genuine brush + dustpan sweeping):** `101/200` (`50.5%`: `44/77` 2-scrap, `33/59` 3-scrap, `24/64` 4-scrap; initial privileged code `79/200` = `39.5%`).
-- **Benchmark data** (official released `amazon-far/abc` Sweep 25k checkpoint, evaluated with identical MuJoCo 3.8 + RTC 15/4 protocol): `103/200` (`51.5%`: `47/77` 2-scrap, `37/59` 3-scrap, `19/64` 4-scrap; `mean_max_progress = 0.698`).
-- **Initial code data** (500 strict quality-gated demos from `initial/`, 20k steps, stock recipe): `34/200` (`17.0%`: `19/77` 2-scrap, `10/59` 3-scrap, `5/64` 4-scrap; `mean_max_progress = 0.354`; `-34.5` pts vs. benchmark, 14 wins / 83 losses, 95% CI `[-43.0, -26.0]`).
-- **Final code data** (1,800 strict quality-gated demos from `final/`, 60k steps + 3-checkpoint SWA(`55k, 57.5k, 60k`)): **`135/200` (`67.5%`:** `62/77` 2-scrap, `46/59` 3-scrap, `27/64` 4-scrap; `mean_max_progress = 0.793`; **`+16.0` pts** vs. benchmark, 57 wins / 25 losses, 95% CI `[+7.5, +24.5]`; **`+50.5` pts** vs. initial code, 105 wins / 4 losses, 95% CI `[+43.0, +58.0]`; **`+17.0` pts** above its own privileged teacher).
+Held-out success (%) on 200 held-out scenes. The initial privileged code scores 39.5. Privileged code is scored more
+strictly than the policies: an episode also fails if the bin tips, a scrap ends outside it, or the tools are not used.
 
-Both `initial` and `final` privileged code — and all trained policies — genuinely grasp the brush (left arm) and dustpan (right arm), sweep scraps into the dustpan, and pour them into the upright bin (zero direct gripper-on-scrap pickup). Data collection enforces a post-settle quality gate (`benchmarks/abc_sim/collect.py`: 18 settle steps, `min_bin_up_z >= 0.94`, `end_bin_up_z >= 0.985`, all active scraps settled inside the bin cylinder, and both brush and dustpan lifted).
+| Scraps | Scenes | Privileged code | Benchmark data | Initial code data | Final code data |
+|---:|---:|---:|---:|---:|---:|
+| 2 | 77 | 44 | 47 | 19 | **62** |
+| 3 | 59 | 33 | 37 | 10 | **46** |
+| 4 | 64 | 24 | 19 | 5 | **27** |
 
-**What changed from `initial` to `final` (two ADC iterations driven by 100-scene development failure analysis):**
-- **Dual-arm handover overlap holds (`grasp_brush.py`, Iter 1):** `initial_code` (`16/100` dev) dropped the brush during the mid-air bimanual neck-lock handover in `17%` of rollouts because the donor arm opened after a 12-step hold (`< 1` 15-step policy chunk). Extending both dual-arm closed holds to 28 steps (`~2` full chunks) and verifying the neck-lock offset (`t_rel[1] < -0.015`) cut student handover failures from `17%` to `4%` in Iter 1 and `1%` in Iter 2 (`99%` handover success on dev100).
-- **Table-slam-proof sweeping & 2-pass tight pre-corralling (`sweeplib.py`, `pre_corral.py`, `sweep_and_pour.py`, Iter 1):** `initial_code` lost the brush (`53%`) or dustpan (`41%`) mid-episode when small vertical prediction errors slammed the tools against the `z = 0.750 m` table plane. Raising brush sweep height to `z = 0.755 m` (`z_lip = 0.761`, `z_deep = 0.772`), raising dustpan plant height to `z_dp_rest + 0.005 m` and pre-pour lift to `z = 1.125 m`, adding link-5 wrist-cylinder bin avoidance (`p_tcp - 0.16 * R[:, 2]`), and adding a 2-pass tight `pre_corral` into `(0.510, 0.068)` raised dev100 success from `16%` to `35%` (cutting sweep-into-pan failures from `17%` to `4%` and raising multi-scrap scooping).
-- **Open-fork bottom-base bin push (`park_bin.py`, `grasp_dustpan.py`, Iter 2):** Contact auditing all 65 Iter 1 failures showed **`43/65` (`66.2%`) were `BIN_TIPPED`**: `10` immediate tips during `park_bin`'s fragile 3 mm top-rim pinch (`t = 85..100`), `23` brush-on-bin collisions when unmoved bins stayed at `x = 0.59..0.67`, and `7` dustpan/right-arm grazes. Replacing the top-rim pinch with a wide open-gripper (`grip = 1.0`, `tilt = 1.20 rad`) self-centering push at `z = 0.778 m` (`6 cm` below the bin's center of mass) cleanly slid `bin_container` upright (`min_up = 0.988..0.993`, `end_up = 1.000`) to `x = 0.755, y ∈ [+0.01, +0.08]`, away from both the sweeping zone and dustpan. Combined with higher near-bin dustpan hover (`0.995 m`) and wider dustpan stage-place clearance (`>= 0.23 m`), this eliminated bin tipping across the first 20 dev scenes (`0/20` tips) and raised dev100 success from `35%` to `69%` (`100%` brush pick, `99%` handover, `96%` dustpan lock, `92%` pour).
-- **Curated, noise-augmented data + 60k training with 3-checkpoint SWA:** Collected 1,800 crisp quality-gated demonstrations (`<= 2,450` steps each; 1,350 clean + 450 with `0.004` rad Gaussian arm noise for closed-loop recovery), trained for 60,000 steps under the fixed official ABC-DiT recipe (`lr = 1e-4`, global batch 180, `prefix_noise_scale = 0.05`, inherited norm stats), and averaged the final three lowest-val-loss checkpoints (`55000`, `57500`, `60000` -> `swa.pt`, adding `+11` pts over 5-ckpt SWA and `+14` pts over a single constant-LR checkpoint).
+Final code data against benchmark data, scene by scene: +16.0 points, 57 wins and 25 losses, 95% bootstrap interval
++7.5 to +24.5. An earlier version of this setting, whose code picked scraps up with the grippers, was scored on the same
+held-out scenes before this one was written.
 
-**Final data and training:** 1,800 demonstrations from `final/` (1,350 clean + 450 with `0.004` rad arm noise; 1,710 train / 90 val; all `<= 2,450` steps); official ABC-DiT `sim_task` recipe initialized from `abc_dit_xl_200k_model.pt`, 60,000 steps, seed 101, SWA(`55000,57500,60000`), evaluated at default `RTC 15/4` (3,540 steps).
+**What the agent changed**, from the failures of the previous policy on 100 development scenes (policy success there:
+16 with the initial code, 35 after the first round, 69 after the second):
+- **Longer brush handover** (`grasp_brush.py`, round 1): both hands now hold the brush for 28 steps instead of 12. The
+  policies executed 15 actions per prediction and often dropped the brush in the shorter overlap; dropped handovers fell
+  from 17 to 4.
+- **More clearance from the table** (`sweeplib.py`, `sweep_and_pour.py`, round 1): brush and dustpan travel a few
+  millimetres higher, because small vertical errors of the policy hit the table and knocked the tools out of the hands.
+- **Scraps gathered first** (`pre_corral.py`, round 1): two passes push the scraps into one pile before the dustpan is
+  picked up.
+- **Bin pushed instead of pinched** (`park_bin.py`, `grasp_dustpan.py`, round 2): 43 of the 65 failures left after round 1
+  were tipped bins. An open gripper now pushes the bin away from the sweeping area below its centre of mass, where the
+  code used to pinch its rim. Tipped bins remain, but are far fewer: 7 of the 31 failures after round 2.
+- **More data and training:** 1,800 demonstrations instead of 500, a quarter of them with action noise, and 60,000 steps
+  instead of 20,000.
+- **Averaged checkpoints:** the final policy is the mean of the last three checkpoints' weights. No other setting does
+  this; the benchmark-data and initial-code policies are single checkpoints.
+
+**Final data and training:** 1,350 clean demonstrations and 450 with 0.004 rad noise on the arm joints, each at most 2,450
+steps; official ABC-DiT recipe, 60,000 steps, seed 101, mean of the checkpoints at 55,000, 57,500 and 60,000 steps.

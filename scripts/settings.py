@@ -194,8 +194,7 @@ SETTINGS = {
         opts=act_opts(("egoview",), GR1_HANDS),
         steps=100_000, seed=101, checkpoint="last", actions_per_chunk=None),
     "abc_sim_sweep_dit": dict(
-        # ABC-Sim (amazon-far/abc) single-task: sweep away paper scraps from table, ABC-DiT finetune from
-        # abc_dit_xl_200k_model.pt; 1,800 demos (75% clean + 25% 0.004 rad recovery noise), 60k steps + 3-ckpt SWA(55k..60k).
+        # the final policy is the mean of the last three checkpoints (swa.pt)
         bench="abc_sim", task="sweep_away_paper_scraps_from_table", policy="abc_dit",
         parts=[dict(n=1350, noise=0.0), dict(n=450, noise=0.004)],
         collect_flags=["--horizon", "2450"],

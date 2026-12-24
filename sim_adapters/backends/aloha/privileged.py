@@ -141,9 +141,9 @@ class AlohaScene(SceneProvider):
         return dict(self.env.success_detail())
 
 
-def install(connector: Any, env: Any) -> PrivilegedTools:
+def install(connector: Any, env: Any, scene_type: type = AlohaScene) -> PrivilegedTools:
     """Register the shared privileged tools on an ALOHA connector (after the episode's reset)."""
-    scene = env.bus.call(AlohaScene, env)
+    scene = env.bus.call(scene_type, env)
     tools = PrivilegedTools(scene)
 
     def wrap(fn):

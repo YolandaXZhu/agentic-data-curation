@@ -1,27 +1,19 @@
 #!/usr/bin/env python
-"""Collect demonstrations from GaP graph privileged code on ABC-Sim (amazon-far/abc).
+"""Collect demonstrations from GaP graph privileged code on ABC-Sim.
 
-    collect.py TASK CODE_DIR N OUT.hdf5 --seed-start S [--workers W] [--action-noise SIGMA]
+    collect.py TASK CODE_DIR N OUT.hdf5 [--seed-start S] [--workers W] [--horizon H] [--action-noise SIGMA]
                [--perturb SPEC ...] [--perturb-share P] [--check [--seeds A,B,..] [--record K --record-out FILE]]
-               [--max-attempts M] [--horizon H]
 
-CODE_DIR holds ``workflow/`` (a GaP graph; ``skills/`` beside it is searched first).
-Runs through ``sim_adapters/sims/abc_sim`` (CPU MuJoCo 3.8 + EGL) with ``forget_arm_state()`` before every reset.
+CODE_DIR holds ``workflow/`` (a GaP graph). Per control step a demonstration stores ``actions`` (the privileged code's
+command), ``executed_actions`` (the command plus noise and pushes), ``states`` ([time, qpos, qvel]) and ``obs/state``
+before the step, ``step_index`` (into attr ``step_names``: the graph node running) and ``perturbed``; attr
+``randomization_json`` rebuilds the scene. ``prepare_abc.py`` replays them to render the camera images.
 
-Per control step:
-  - ``actions``: float32 (T, 14) the privileged code's commands (what demonstrations record)
-  - ``executed_actions``: float32 (T, 14) what ran (command + action noise / hand pushes)
-  - ``states``: float64 (T, 1 + nq + nv) simulator state [time, qpos, qvel] before each step
-  - ``obs/state``: float32 (T, 14) policy-space state before each step
-  - ``step_index``: int32 (T,) index into attr ``step_names`` (GaP node ids)
-  - ``perturbed``: uint8 (T,) whether a hand/object perturbation acted on step t
-Attrs per episode: ``seed``, ``task``, ``success``, ``graph_steps``, ``num_samples``, ``step_names``,
-``perturbations``, ``events``, ``randomization_json``.
+A demonstration is kept only if the task is done as intended (``quality_problems``): the benchmark's success flag is
+set as soon as each scrap has been inside the bin once, however it got there.
 
---action-noise SIGMA: adds N(0, SIGMA) rad to the 12 arm joints (grippers unnoised).
---perturb STEP:hand|hand_left|hand_right|object|<body_name>:MM[:DIR[:STEPS]]:
-  - hand_left / hand_right (hand = hand_right): Cartesian push via MuJoCo position Jacobian DLS over STEPS
-  - object / <body_name>: instant displacement of the named free body (or first free object) when STEP starts
+--action-noise is in radians on the 12 arm joints. --perturb takes hand pushes and object moves
+(robosuite_common/perturb.py); an object move shifts the first scrap.
 """
 from __future__ import annotations
 
@@ -32,9 +24,7 @@ import os
 import shutil
 import sys
 import tempfile
-import time
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 
@@ -42,533 +32,278 @@ REPO = Path(__file__).resolve().parents[2]
 if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
-from benchmarks.abc_sim.common import configure_mujoco_gl, ensure_abc_repo, resolve_task  # noqa: E402
+from benchmarks.abc_sim.common import HORIZON, PROMPT, TASK, configure_mujoco_gl  # noqa: E402
+from benchmarks.robosuite_common import perturb as shared  # noqa: E402
 
-NO_NODE = "(no node)"
-DIRS = {"side": None, "up": (0, 0, 1), "down": (0, 0, -1), "any": None}
-
-
-class Spec:
-    def __init__(self, text: str):
-        parts = text.split(":")
-        if len(parts) < 3:
-            raise SystemExit(f"--perturb {text!r}: STEP:hand|hand_left|hand_right|object|<body_name>:MM[:DIR[:STEPS]]")
-        self.text, self.step, self.what, self.mm = text, parts[0], parts[1], float(parts[2])
-        if self.what == "hand":
-            self.what = "hand_right"
-        self.dir = parts[3] if len(parts) > 3 and parts[3] else "side"
-        self.steps = int(parts[4]) if len(parts) > 4 and parts[4] else 10
-        if self.dir not in DIRS:
-            raise SystemExit(f"--perturb {text!r}: unknown direction {self.dir!r} (side|up|down|any)")
-        self.is_hand = self.what in ("hand_left", "hand_right")
-        if not 0 < self.mm <= 100 or not 3 <= self.steps <= 200 or (not self.is_hand and len(parts) > 4):
-            raise SystemExit(
-                f"--perturb {text!r}: 0 < MM <= 100, 3 <= STEPS <= 200, no STEPS for object perturbations"
-            )
-
-    def matches(self, node: str) -> bool:
-        parts = node.split(".")
-        return self.step in (node, parts[-1], parts[0])
-
-
-def _shared():
-    import importlib.util
-
-    if "shared_perturb" not in sys.modules:
-        spec = importlib.util.spec_from_file_location(
-            "shared_perturb", Path(__file__).resolve().parents[1] / "robosuite_common" / "perturb.py"
-        )
-        m = importlib.util.module_from_spec(spec)
-        sys.modules["shared_perturb"] = m
-        spec.loader.exec_module(m)
-    return sys.modules["shared_perturb"]
-
-
-def _direction(rng, d: str) -> np.ndarray:
-    return _shared().direction(d, rng)
-
-
-def _find_free_joint(env: Any, target: str) -> tuple[str, int] | None:
-    """Resolve 'object' or a body/joint name to (joint_name, qpos_adr) of a free joint on env.model."""
-    import mujoco
-
-    m = env.model
-    free_joints: list[tuple[str, str, int]] = []
-    for j in range(m.njnt):
-        if int(m.jnt_type[j]) != int(mujoco.mjtJoint.mjJNT_FREE):
-            continue
-        b = int(m.jnt_bodyid[j])
-        if b in env.robot_bodies:
-            continue
-        jname = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) or ""
-        bname = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, b) or ""
-        free_joints.append((jname, bname, int(m.jnt_qposadr[j])))
-    if not free_joints:
-        return None
-    if target == "object":
-        return free_joints[0][0], free_joints[0][2]
-    low = target.lower()
-    for jname, bname, qadr in free_joints:
-        if target in (jname, bname) or low in jname.lower() or low in bname.lower():
-            return jname, qadr
-    return free_joints[0][0], free_joints[0][2]
-
-
-def _move_object(env: Any, qpos_adr: int, dx: np.ndarray) -> None:
-    import mujoco
-
-    env.data.qpos[qpos_adr : qpos_adr + 3] += dx
-    mujoco.mj_forward(env.model, env.data)
-
-
-def _hand_dq(env: Any, arm: int, dx: np.ndarray) -> np.ndarray:
-    """Damped-least-squares joint delta for a Cartesian hand displacement dx (metres)."""
-    import mujoco
-
-    m, d = env.model, env.data
-    b = env.gripper_body[arm]
-    p, _ = env.tcp_pose(arm)
-    jacp = np.zeros((3, m.nv))
-    jacr = np.zeros((3, m.nv))
-    mujoco.mj_jac(m, d, jacp, jacr, p, b)
-    J = jacp[:, env.arm_dofadr[arm]]
-    return J.T @ np.linalg.solve(J @ J.T + 1e-3 * np.eye(3), dx)
+SETTLE_STEPS = 18   # steps run after success before the result is checked
+SETTLE = "hold (settle)"
+OBJECT = "trash_1"
 
 
 class Perturber:
-    """Action noise + Cartesian hand pushes / object shifts applied between command and physics."""
+    """Action noise, hand pushes and object moves, applied between the graph's command and the simulator."""
 
-    def __init__(self, specs: list[Spec], active: bool, rng: np.random.Generator, noise: float):
-        self.specs, self.active, self.rng, self.noise = specs, active, rng, float(noise)
-        self.fired: set[int] = set()
-        self.pushes: list[dict[str, Any]] = []
-        self.events: list[dict[str, Any]] = []
-        self.log: list[dict[str, Any]] = []
-        self.perturbed_now = False
+    def __init__(self, specs: list, active: bool, rng: np.random.Generator, noise: float):
+        self.specs, self.rng, self.noise = list(specs) if active else [], rng, noise
+        self.pushes: list[dict] = []
+        self.events: list[dict] = []   # object moves, repeated when a demonstration is replayed
+        self.log: list[dict] = []
+        self.acting = False
 
-    def node_started(self, env: Any, node: str) -> None:
-        if not self.active:
-            return
-        for i, s in enumerate(self.specs):
-            if i in self.fired or not s.matches(node):
-                continue
-            self.fired.add(i)
-            dx = _direction(self.rng, s.dir) * s.mm / 1000.0
-            t = env._sim_step_count
-            if not s.is_hand:
-                found = env.bus.call(_find_free_joint, env, s.what)
-                if found is not None:
-                    jname, qadr = found
-                    env.bus.call(_move_object, env, qadr, dx)
-                    self.events.append({"t": t, "joint": jname, "dx": dx.tolist()})
+    def node_started(self, env, node: str) -> None:
+        for spec in [s for s in self.specs if s.matches(node, (node.split(".")[0],))]:
+            self.specs.remove(spec)
+            dx, t = shared.direction(spec.dir, self.rng) * spec.mm / 1000.0, env._sim_step_count
+            if spec.kind == "object":
+                move = {"t": t, "body": OBJECT, "dx": dx.tolist()}
+                env.bus.call(move_object, env.model, env.data, move)
+                self.events.append(move)
             else:
-                self.pushes.append({"arm": 0 if s.what == "hand_left" else 1, "dx": dx, "t0": t, "steps": s.steps})
-            self.log.append({"spec": s.text, "node": node, "t": t, "dx_m": np.round(dx, 5).tolist()})
+                self.pushes.append({"arm": 0 if spec.kind == "hand_left" else 1, "dx": dx, "t": t,
+                                    "weights": shared._weights(spec.steps)})
+            self.log.append({"step_name": spec.step, "kind": spec.kind, "node": node, "t": t, "vector_m": dx.tolist()})
 
-    def __call__(self, env: Any, action: np.ndarray) -> np.ndarray:
-        a = np.asarray(action, np.float64).copy()
-        t = env._sim_step_count
-        pushed = False
+    def __call__(self, env, action: np.ndarray) -> np.ndarray:
+        a, t = np.asarray(action, np.float64).copy(), env._sim_step_count
+        self.acting = any(e["t"] == t for e in self.events)
         for p in self.pushes:
-            k = t - p["t0"]
-            if 0 <= k < p["steps"]:
-                w = float(min(1.0, (k + 1) / 3.0, (p["steps"] - k) / 3.0))
-                dq = _hand_dq(env, p["arm"], p["dx"] * w)
-                arm = p["arm"]
-                lo, hi = env.arm_limits[arm].T
-                sl = slice(arm * 7, arm * 7 + 6)
-                a[sl] = np.clip(a[sl] + dq, lo, hi)
-                pushed = True
-        if self.noise > 0:
-            for arm in (0, 1):
-                lo, hi = env.arm_limits[arm].T
-                sl = slice(arm * 7, arm * 7 + 6)
-                a[sl] = np.clip(a[sl] + self.rng.normal(0.0, self.noise, 6), lo, hi)
-        self.perturbed_now = pushed or any(e["t"] == t for e in self.events)
+            if 0 <= t - p["t"] < len(p["weights"]):
+                a[p["arm"] * 7:p["arm"] * 7 + 6] += hand_push(env, p["arm"], p["dx"] * p["weights"][t - p["t"]])
+                self.acting = True
+        for arm in (0, 1):
+            q = slice(arm * 7, arm * 7 + 6)
+            if self.noise:
+                a[q] += self.rng.normal(0.0, self.noise, 6)
+            a[q] = np.clip(a[q], *env.arm_limits[arm].T)
         return a.astype(np.float32)
 
 
-def _node_hook(recorder: dict[str, Any], perturber: Perturber, env: Any):
-    """Wrap gap.runtime.executor.WorkflowExecutor._dispatch_node so every node start records its id."""
-    import gap.runtime.executor as ex
+def move_object(model, data, move: dict) -> None:
+    import mujoco
 
-    cls = getattr(ex, "WorkflowExecutor", None) or getattr(ex, "GraphExecutor")
-    attr = "_dispatch_node" if hasattr(cls, "_dispatch_node") else "_run_node"
-    orig = getattr(cls, attr)
-
-    def wrapped(self, *args, **kwargs):
-        if attr == "_dispatch_node" and args:
-            nid = str(args[0])
-            scope_name = str(args[3]) if len(args) > 3 and args[3] else ""
-            if scope_name and scope_name != "root":
-                nid = f"{scope_name}.{nid}"
-        else:
-            node = args[0] if args else kwargs.get("node")
-            nid = str(getattr(node, "id", None) or getattr(node, "name", None) or NO_NODE)
-        recorder["current"] = nid
-        perturber.node_started(env, nid)
-        return orig(self, *args, **kwargs)
-
-    setattr(cls, attr, wrapped)
-    return (cls, attr, orig)
+    joint = int(model.body_jntadr[mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, move["body"])])
+    start = int(model.jnt_qposadr[joint])
+    data.qpos[start:start + 3] += move["dx"]
+    mujoco.mj_forward(model, data)
 
 
-def _restore_node_hook(saved) -> None:
-    cls, attr, orig = saved
-    setattr(cls, attr, orig)
+def hand_push(env, arm: int, dx: np.ndarray) -> np.ndarray:
+    """The joint offsets that move the hand by dx (damped least squares)."""
+    import mujoco
+
+    J = np.zeros((3, env.model.nv))
+    mujoco.mj_jac(env.model, env.data, J, None, env.tcp_pose(arm)[0], env.gripper_body[arm])
+    J = J[:, env.arm_dofadr[arm]]
+    return J.T @ np.linalg.solve(J @ J.T + 1e-3 * np.eye(3), dx)
 
 
-def _run_one(
-    task: str,
-    code_dir: Path,
-    seed: int,
-    horizon: int,
-    noise: float,
-    specs: list[Spec],
-    perturb_share: float,
-    profile: str,
-) -> dict[str, Any]:
-    ensure_abc_repo()
-    import gap
-    from sim_adapters.backends.abc_sim.privileged import install as install_privileged
-    from sim_adapters.backends.abc_sim.runtime import _filter_tools, install_guard
-    from sim_adapters.profiles import skill_paths
-    from sim_adapters.sims.abc_sim.connector import build as build_connector
-    from sim_adapters.sims.abc_sim.env import AbcSimGapEnv, EpisodeOver
+class Recorder:
+    """What a demonstration stores per step, and the extremes the quality check needs."""
 
-    install_guard(profile)
-    meta = resolve_task(task)
-    env = AbcSimGapEnv(meta["abc_task"], prompt=meta["prompt"], max_steps=horizon, render=True)
-    try:
-        try:
-            env.reset(seed)
-        except Exception as exc:  # noqa: BLE001 (e.g. RandomizationSamplingError for rare unplaceable seeds)
-            return {
-                "seed": int(seed),
-                "task": meta["abc_task"],
-                "success": False,
-                "reward": 0.0,
-                "graph_steps": 0,
-                "num_samples": 0,
-                "error": f"{type(exc).__name__}: {exc}",
-                "drawn": False,
-                "acted": False,
-                "actions": np.zeros((0, 14), np.float32),
-                "executed_actions": np.zeros((0, 14), np.float32),
-                "states": np.zeros((0, 1), np.float64),
-                "obs_state": np.zeros((0, 14), np.float32),
-                "step_index": np.zeros((0,), np.int32),
-                "step_names": [],
-                "perturbed": np.zeros((0,), np.uint8),
-                "perturbations": [],
-                "events": [],
-                "randomization": {},
-            }
-        connector = build_connector(env)
-        if profile != "vision":
-            install_privileged(connector, env)
-        _filter_tools(connector, profile)
+    def __init__(self, env, perturber: Perturber):
+        self.env, self.perturber = env, perturber
+        self.node, self.names = "(no node)", []
+        self.states, self.obs, self.steps, self.perturbed = [], [], [], []
+        self.lowest_bin_up, self.highest = 1.0, {"brush": 0.0, "dustpan": 0.0}
+        self.advance, env._advance = env._advance, self._advance
 
-        rng = np.random.default_rng(seed * 2654435761 % (2**32))
-        drawn = bool(specs) and (rng.random() < perturb_share)
-        perturber = Perturber(specs, drawn, rng, noise)
-        env.action_filter = perturber
-
-        rec: dict[str, Any] = {
-            "current": NO_NODE,
-            "step_names": [],
-            "step_map": {},
-            "step_index": [],
-            "states": [],
-            "obs_states": [],
-            "perturbed": [],
-            "min_bin_up_z": 1.0,
-            "max_brush_z": 0.0,
-            "max_dustpan_z": 0.0,
-        }
-
-        def _pre_step_observer(_env, _action):
-            node = rec["current"]
-            idx = rec["step_map"].setdefault(node, len(rec["step_names"]))
-            if idx == len(rec["step_names"]):
-                rec["step_names"].append(node)
-            rec["step_index"].append(idx)
-            rec["perturbed"].append(1 if perturber.perturbed_now else 0)
-
-        import mujoco
-
-        _bin_bid = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_BODY, "bin_container")
-        _br_bid = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_BODY, "brush")
-        _dp_bid = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_BODY, "dustpan")
-
-        # Capture pre-step state right before each advance via wrapping _advance;
-        # append only after orig_advance() succeeds so EpisodeOver never leaves a duplicate entry.
-        orig_advance = env._advance
-
-        def _recording_advance():
-            st = np.concatenate([[env.data.time], env.data.qpos, env.data.qvel]).copy()
-            ob = np.asarray(env.abc.get_state(), dtype=np.float32).copy()
-            orig_advance()
-            rec["states"].append(st)
-            rec["obs_states"].append(ob)
-            if _bin_bid >= 0:
-                rec["min_bin_up_z"] = min(rec["min_bin_up_z"], float(env.data.xmat[_bin_bid].reshape(3, 3)[2, 1]))
-            if _br_bid >= 0:
-                rec["max_brush_z"] = max(rec["max_brush_z"], float(env.data.xpos[_br_bid][2]))
-            if _dp_bid >= 0:
-                rec["max_dustpan_z"] = max(rec["max_dustpan_z"], float(env.data.xpos[_dp_bid][2]))
-
-        env._advance = _recording_advance  # type: ignore[method-assign]
-        env.add_step_observer(_pre_step_observer)
-
-        graph_dir = code_dir / "workflow" if (code_dir / "workflow").is_dir() else code_dir
-        skills = [str(code_dir / "skills")] if (code_dir / "skills").is_dir() else []
-        skills += [str(p) for p in skill_paths({"graph_profile": profile})]
-
-        orig_hook = _node_hook(rec, perturber, env)
-        err = None
-        try:
-            res = gap.execute(str(graph_dir), connector, skills=skills or None, checkpoints="warn")
-            if getattr(res, "error", None) is not None and not env.task_completed():
-                err = f"{type(res.error).__name__}: {res.error}"
-        except EpisodeOver as exc:
-            if not env.task_completed():
-                err = f"{type(exc).__name__}: {exc}"
-        except Exception as exc:  # noqa: BLE001
-            err = f"{type(exc).__name__}: {exc}"
-        finally:
-            _restore_node_hook(orig_hook)
-
-        # Hold briefly (up to 30 steps) after graph finishes to let physics settle
-        graph_steps = env._sim_step_count
-        hold_until = min(env.max_steps, graph_steps + 30)
-        rec["current"] = "hold (settle)"
-        while not env.task_completed() and env._sim_step_count < hold_until:
-            try:
-                env._step_once()
-            except EpisodeOver:
-                break
-
-        success = bool(env.task_completed())
-        # For sweep_away_paper_scraps_from_table, let the final poured scrap settle cleanly into the
-        # bottom of the bin and verify strict non-exploit quality (upright bin, all scraps truly inside
-        # after settling, and genuine brush + dustpan tool use) before accepting a demo.
-        if success and meta["abc_task"] == "sweep_away_paper_scraps_from_table":
-            env.end_on_success = False
-            settle_until = min(env.max_steps, env._sim_step_count + 18)
-            rec["current"] = "hold (settle)"
-            while env._sim_step_count < settle_until:
-                try:
-                    env._step_once()
-                except EpisodeOver:
-                    break
-            final_info = env.bus.call(env._eval_task_info)
-            b_pos = env.data.xpos[_bin_bid].copy()
-            b_mat = env.data.xmat[_bin_bid].reshape(3, 3).copy()
-            bin_up_z = float(b_mat[2, 1])
-            r_bin = float(final_info.get("bin_radius", 0.087))
-            y_lo = float(final_info.get("bin_bottom_y", -0.083))
-            y_hi = float(final_info.get("bin_top_y", 0.118))
-            active = list(final_info.get("active_scraps", []))
-            outside = []
-            for s in active:
-                sid = mujoco.mj_name2id(env.model, mujoco.mjtObj.mjOBJ_BODY, s)
-                sp = env.data.xpos[sid]
-                rel = b_mat.T @ (sp - b_pos)
-                if not (
-                    float(np.hypot(rel[0], rel[2])) <= r_bin - 0.002
-                    and (y_lo - 0.005) <= float(rel[1]) <= (y_hi - 0.005)
-                ):
-                    outside.append(s)
-            reasons = []
-            if rec["min_bin_up_z"] < 0.94 or bin_up_z < 0.985:
-                reasons.append(f"bin_tilted(min_up={rec['min_bin_up_z']:.3f},end_up={bin_up_z:.3f})")
-            if not bool(final_info.get("success")) or outside:
-                reasons.append(f"scraps_not_settled_in_bin({outside})")
-            if rec["max_brush_z"] < 0.90 or rec["max_dustpan_z"] < 0.95:
-                reasons.append(f"tools_not_used(br={rec['max_brush_z']:.2f},dp={rec['max_dustpan_z']:.2f})")
-            if reasons:
-                success = False
-                err = "quality_gate: " + "; ".join(reasons)
-
-        n_steps = len(env.actions)
-        return {
-            "seed": int(seed),
-            "task": meta["abc_task"],
-            "success": success,
-            "reward": float(env.best_reward),
-            "graph_steps": int(graph_steps),
-            "num_samples": int(n_steps),
-            "error": err,
-            "drawn": bool(drawn),
-            "acted": bool(perturber.log),
-            "actions": np.asarray(env.actions, dtype=np.float32) if n_steps else np.zeros((0, 14), np.float32),
-            "executed_actions": np.asarray(env.executed, dtype=np.float32) if n_steps else np.zeros((0, 14), np.float32),
-            "states": np.asarray(rec["states"][:n_steps], dtype=np.float64) if n_steps else np.zeros((0, 1), np.float64),
-            "obs_state": np.asarray(rec["obs_states"][:n_steps], dtype=np.float32) if n_steps else np.zeros((0, 14), np.float32),
-            "step_index": np.asarray(rec["step_index"][:n_steps], dtype=np.int32),
-            "step_names": list(rec["step_names"]),
-            "perturbed": np.asarray(rec["perturbed"][:n_steps], dtype=np.uint8),
-            "perturbations": list(perturber.log),
-            "events": list(perturber.events),
-            "randomization": env.randomization_dict(),
-        }
-    finally:
-        env.close()
+    def _advance(self) -> None:
+        """One control step, with the state before it."""
+        env = self.env
+        state = np.concatenate([[env.data.time], env.data.qpos, env.data.qvel])
+        obs = np.asarray(env.abc.get_state(), np.float32).copy()
+        self.advance()
+        self.states.append(state)
+        self.obs.append(obs)
+        if self.node not in self.names:
+            self.names.append(self.node)
+        self.steps.append(self.names.index(self.node))
+        self.perturbed.append(self.perturber.acting)
+        self.lowest_bin_up = min(self.lowest_bin_up, bin_up(env))
+        for tool in self.highest:
+            self.highest[tool] = max(self.highest[tool], float(env.data.body(tool).xpos[2]))
 
 
-def _worker_star(args):
-    task, code_dir, seed, horizon, noise, spec_texts, perturb_share, profile, scratch = args
+def bin_up(env) -> float:
+    """1 = the bin stands upright (its axis is the body's y)."""
+    return float(env.data.body("bin_container").xmat.reshape(3, 3)[2, 1])
+
+
+def quality_problems(env, rec: Recorder) -> list[str]:
+    """Why a successful episode is not a good demonstration: the bin tipped, a scrap ended outside it, or the brush or
+    dustpan was never lifted. Owner thread."""
+    info, can = env.evaluate(), env.data.body("bin_container")
+    problems = []
+    if rec.lowest_bin_up < 0.94 or bin_up(env) < 0.985:
+        problems.append("bin tilted")
+    for scrap in info["active_scraps"]:
+        x, y, z = can.xmat.reshape(3, 3).T @ (env.data.body(scrap).xpos - can.xpos)
+        if np.hypot(x, z) > info["bin_radius"] - 0.002 or not -0.005 <= y - info["bin_bottom_y"] or y > info["bin_top_y"] - 0.005:
+            problems.append(f"{scrap} outside the bin")
+    if not info["success"]:
+        problems.append("scraps not settled")
+    if rec.highest["brush"] < 0.90 or rec.highest["dustpan"] < 0.95:
+        problems.append("tools not used")
+    return problems
+
+
+def track_nodes(on_start) -> None:
+    """Call on_start(node id) whenever the graph starts a node."""
+    from gap.runtime.executor import WorkflowExecutor
+
+    original = getattr(WorkflowExecutor._dispatch_node, "original", WorkflowExecutor._dispatch_node)
+
+    def dispatch(self, node, *args, **kwargs):
+        scope = args[2] if len(args) > 2 else None
+        on_start(f"{scope}.{node}" if scope and scope != "root" else str(node))
+        return original(self, node, *args, **kwargs)
+
+    dispatch.original = original
+    WorkflowExecutor._dispatch_node = dispatch
+
+
+def run_episode(job: dict) -> dict:
+    """One episode of a scene: its attributes and, under `data`, its arrays (missing if the scene could not be built)."""
     configure_mujoco_gl(os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",")[0])
-    specs = [Spec(s) for s in spec_texts]
-    # GaP writes workflow/node_data. Never share it across seeds or modify the source program.
-    with tempfile.TemporaryDirectory(dir=scratch) as tmp:
-        copy = shutil.copytree(code_dir, Path(tmp) / "program", ignore=shutil.ignore_patterns("node_data", "__pycache__"))
-        return _run_one(task, copy, seed, horizon, noise, specs, perturb_share, profile)
+    import gap
+    from sim_adapters.backends.abc_sim import runtime
+    from sim_adapters.profiles import skill_paths
+    from sim_adapters.sims.abc_sim.env import EpisodeOver
+
+    seed, profile = job["seed"], {"graph_profile": job["profile"]}
+    row = {"seed": seed, "task": TASK, "success": False, "reward": 0.0, "graph_steps": 0, "num_samples": 0,
+           "error": None, "drawn": False, "acted": False}
+    runtime.install_guard(job["profile"])
+    try:
+        env, connector, info = runtime.build_episode(profile, seed, job["horizon"])
+    except Exception as exc:  # noqa: BLE001 (the randomizer cannot place the objects of a few seeds)
+        return {**row, "error": f"{type(exc).__name__}: {exc}"}
+    runtime._filter_tools(connector, job["profile"])
+    rng = np.random.default_rng(seed * 2654435761 % 2**32)
+    specs = [shared.Spec.parse(s) for s in job["perturb"]]
+    row["drawn"] = bool(specs) and bool(rng.random() < job["perturb_share"])
+    env.action_filter = perturber = Perturber(specs, row["drawn"], rng, job["noise"])
+    rec = Recorder(env, perturber)
+
+    def on_start(node: str) -> None:
+        rec.node = node
+        perturber.node_started(env, node)
+
+    track_nodes(on_start)
+
+    def hold(steps: int, until_success: bool) -> None:
+        rec.node, end = SETTLE, min(env.max_steps, env._sim_step_count + steps)
+        while env._sim_step_count < end and not (until_success and env.task_completed()):
+            env._step_once()
+
+    # GaP writes beside the graph it runs, so every episode gets its own copy
+    with tempfile.TemporaryDirectory() as tmp:
+        program = Path(shutil.copytree(job["code_dir"], Path(tmp) / "code", ignore=shutil.ignore_patterns("node_data")))
+        skills = ([str(program / "skills")] if (program / "skills").is_dir() else []) + [str(p) for p in skill_paths(profile)]
+        try:
+            result = gap.execute(str(program / "workflow"), connector, skills=skills or None, checkpoints="warn")
+            row["error"] = result.error and str(result.error)
+        except EpisodeOver as exc:
+            row["error"] = str(exc)
+        except Exception as exc:  # noqa: BLE001
+            row["error"] = f"{type(exc).__name__}: {exc}"
+    row["graph_steps"] = env._sim_step_count
+    hold(runtime.HOLD_STEPS, until_success=True)
+    row["success"] = env.task_completed()
+    if row["success"]:
+        env.end_on_success = False
+        hold(SETTLE_STEPS, until_success=False)
+        problems = env.bus.call(quality_problems, env, rec)
+        row.update(success=not problems, error="; ".join(problems) or None)
+    row.update(
+        reward=env.best_reward, num_samples=len(env.actions), acted=bool(perturber.log), step_names=json.dumps(rec.names),
+        perturbations=json.dumps(perturber.log), events=json.dumps(perturber.events),
+        randomization_json=json.dumps(info["randomization"]),
+        data={"actions": np.asarray(env.actions), "executed_actions": np.asarray(env.executed),
+              "states": np.asarray(rec.states), "obs/state": np.asarray(rec.obs),
+              "step_index": np.asarray(rec.steps, np.int32), "perturbed": np.asarray(rec.perturbed, np.uint8)})
+    env.close()
+    return row
 
 
-def _write_episode(grp, ep: dict[str, Any]) -> None:
-    grp.create_dataset("actions", data=ep["actions"], compression="gzip", compression_opts=4)
-    grp.create_dataset("executed_actions", data=ep["executed_actions"], compression="gzip", compression_opts=4)
-    grp.create_dataset("states", data=ep["states"], compression="gzip", compression_opts=4)
-    obs = grp.create_group("obs")
-    obs.create_dataset("state", data=ep["obs_state"], compression="gzip", compression_opts=4)
-    grp.create_dataset("step_index", data=ep["step_index"], compression="gzip", compression_opts=4)
-    grp.create_dataset("perturbed", data=ep["perturbed"], compression="gzip", compression_opts=4)
-    grp.attrs["seed"] = int(ep["seed"])
-    grp.attrs["task"] = str(ep["task"])
-    grp.attrs["success"] = bool(ep["success"])
-    grp.attrs["reward"] = float(ep["reward"])
-    grp.attrs["graph_steps"] = int(ep["graph_steps"])
-    grp.attrs["num_samples"] = int(ep["num_samples"])
-    grp.attrs["step_names"] = json.dumps(ep["step_names"])
-    grp.attrs["perturbations"] = json.dumps(ep["perturbations"])
-    grp.attrs["events"] = json.dumps(ep["events"])
-    grp.attrs["randomization_json"] = json.dumps(ep["randomization"] or {})
+def write_episode(group, row: dict) -> None:
+    for name, values in row["data"].items():
+        group.create_dataset(name, data=values, compression="gzip", compression_opts=4)
+    group.attrs.update({k: v for k, v in row.items() if k not in ("data", "drawn", "acted", "error")})
 
 
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("task", help="ABC-Sim task name (e.g. sweep_away_paper_scraps_from_table)")
-    p.add_argument("code_dir", type=Path, help="privileged code folder containing workflow/")
-    p.add_argument("n", type=int, help="number of successful demonstrations to collect (or scenes for --check)")
-    p.add_argument("out", type=Path, help="output HDF5 path")
+    p.add_argument("task", choices=[TASK])
+    p.add_argument("code_dir", type=Path)
+    p.add_argument("n", type=int, help="demonstrations to keep (with --check: scenes to run)")
+    p.add_argument("out", type=Path)
     p.add_argument("--seed-start", type=int, default=3_000_000)
     p.add_argument("--workers", type=int, default=4)
-    p.add_argument("--horizon", type=int, default=0, help="control step horizon (0 = task default)")
-    p.add_argument("--action-noise", type=float, default=0.0)
-    p.add_argument("--perturb", action="append", default=[], metavar="SPEC")
-    p.add_argument("--perturb-share", type=float, default=1.0)
-    p.add_argument("--check", action="store_true", help="check privileged code without writing demos")
-    p.add_argument("--seeds", default="", help="comma-separated explicit seeds (with --check)")
-    p.add_argument("--record", type=int, default=0, help="record first K + failed episodes (with --check)")
-    p.add_argument("--record-out", type=Path, default=None)
-    p.add_argument("--max-attempts", type=int, default=0)
+    p.add_argument("--horizon", type=int, default=HORIZON, help="longest demonstration kept, in control steps")
+    p.add_argument("--max-attempts", type=int, default=0, help="default: 10 per demonstration")
+    p.add_argument("--check", action="store_true", help="only measure the success rate")
+    shared.add_args(p)
+    shared.add_check_args(p)
     a = p.parse_args()
 
-    meta = resolve_task(a.task)
-    horizon = int(a.horizon or meta["horizon"])
-    if not 1 <= horizon <= meta["horizon"]:
-        p.error(f"teacher horizon must be 1..{meta['horizon']}")
-    if a.n < 1 or a.max_attempts < 0 or (a.seeds and not a.check):
-        p.error("expected positive n, nonnegative --max-attempts and --seeds only with --check")
-    specs = [Spec(s) for s in a.perturb]  # validate early
-    profile = os.environ.get("GAP_GRAPH_PROFILE", "hybrid")
-    code_dir = a.code_dir.resolve()
-    if not ((code_dir / "workflow" / "workflow.json").is_file() or (code_dir / "workflow.json").is_file()):
-        raise SystemExit(f"privileged code {code_dir} has no workflow/workflow.json")
+    if not 1 <= a.horizon <= HORIZON:
+        p.error(f"--horizon must be 1..{HORIZON}")
+    if a.n < 1 or (a.seeds and not a.check):
+        p.error("N must be positive, and --seeds needs --check")
+    if not (a.code_dir / "workflow" / "workflow.json").is_file():
+        p.error(f"{a.code_dir} has no workflow/workflow.json")
+    shared.parse_specs(a)
+    if a.seeds:
+        seeds = [int(s) for s in a.seeds.split(",") if s.strip()]
+    else:
+        seeds = [a.seed_start + i for i in range(a.n if a.check else a.max_attempts or max(a.n * 10, a.n + 100))]
+    if any(1_000_000 <= s < 3_000_000 for s in seeds):
+        p.error("seeds 1,000,000-2,999,999 are reserved for evaluation")
 
     import h5py
 
-    explicit_seeds = [int(s) for s in a.seeds.split(",") if s.strip()]
-    if a.check:
-        seeds = explicit_seeds or [a.seed_start + i for i in range(a.n)]
-        max_attempts = len(seeds)
-    else:
-        max_attempts = int(a.max_attempts or max(a.n * 10, a.n + 100))
-        seeds = [a.seed_start + i for i in range(max_attempts)]
-    if any(1_000_000 <= s < 3_000_000 for s in seeds):
-        p.error("development and held-out evaluation seeds are reserved")
-
-    workers = max(1, min(int(a.workers), len(seeds)))
-    t0 = time.time()
-    attempts = kept = frames = 0
-    pert_drawn = pert_acted = pert_succ = 0
-    recorded_fail = 0
-    out_h5 = None
-
-    rec_path = (a.record_out or a.out) if a.check and a.record > 0 else (None if a.check else a.out)
-    if rec_path is not None:
-        rec_path.parent.mkdir(parents=True, exist_ok=True)
-        out_h5 = h5py.File(rec_path, "w")
-        data_grp = out_h5.create_group("data")
-        data_grp.attrs["task"] = meta["abc_task"]
-        data_grp.attrs["prompt"] = meta["prompt"]
-        data_grp.attrs["env_args"] = json.dumps({"benchmark": "abc_sim", "task": meta["abc_task"]})
-
-    scratch = tempfile.TemporaryDirectory(prefix="abc-collect-")
-    jobs = (
-        (meta["abc_task"], str(code_dir), s, horizon, a.action_noise, a.perturb, a.perturb_share, profile, scratch.name)
-        for s in seeds
-    )
-    ctx = mp.get_context("spawn")
-    pool = ctx.Pool(workers) if workers > 1 else None
-    try:
-        # Select successes in seed order, independent of worker speed or episode duration.
-        stream = (_worker_star(j) for j in jobs) if pool is None else pool.imap(_worker_star, jobs, chunksize=1)
-        for ep in stream:
-            attempts += 1
-            if ep["drawn"]:
-                pert_drawn += 1
-            if ep["acted"]:
-                pert_acted += 1
-                if ep["success"]:
-                    pert_succ += 1
+    jobs = [{"seed": s, "code_dir": str(a.code_dir.resolve()), "horizon": a.horizon, "noise": a.action_noise,
+             "perturb": a.perturb, "perturb_share": a.perturb_share,
+             "profile": os.environ.get("GAP_GRAPH_PROFILE", "hybrid")} for s in seeds]
+    path = Path(a.record_out or a.out) if a.record else (None if a.check else a.out)
+    if path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+    rows: list[dict] = []
+    kept = frames = failures = 0
+    # one process per episode; results come back in seed order, so the demonstrations kept do not depend on --workers
+    with mp.get_context("spawn").Pool(max(1, min(a.workers, len(jobs)))) as pool, \
+            h5py.File(path or "unused", "w", **({} if path else {"driver": "core", "backing_store": False})) as f:
+        demos = f.create_group("data")
+        demos.attrs.update(task=TASK, prompt=PROMPT, env_args=json.dumps({"benchmark": "abc_sim", "task": TASK}))
+        for row in pool.imap(run_episode, jobs):
+            data = row.get("data")
             if a.check:
-                if ep["success"]:
-                    kept += 1
-                should_rec = out_h5 is not None and (attempts <= a.record or (not ep["success"] and recorded_fail < 50))
-                if should_rec:
-                    if not ep["success"]:
-                        recorded_fail += 1
-                    _write_episode(data_grp.create_group(f"ep_{ep['seed']}"), ep)
-                print(
-                    f"seed={ep['seed']} success={ep['success']} reward={ep['reward']:.2f} "
-                    f"steps={ep['num_samples']}" + (f" err={ep['error']}" if ep["error"] else ""),
-                    flush=True,
-                )
-            else:
-                if ep["success"] and kept < a.n:
-                    _write_episode(data_grp.create_group(f"demo_{kept}"), ep)
-                    kept += 1
-                    frames += ep["num_samples"]
-                print(
-                    f"[{kept}/{a.n}] attempt={attempts} seed={ep['seed']} success={ep['success']} "
-                    f"steps={ep['num_samples']} elapsed={time.time() - t0:.1f}s",
-                    flush=True,
-                )
-                if kept >= a.n:
-                    break
-    finally:
-        if pool is not None:
-            pool.terminate()
-            pool.join()
-        scratch.cleanup()
-        if out_h5 is not None:
-            out_h5.close()
+                failures += not row["success"]
+                if path and data and (len(rows) < a.record or (not row["success"] and failures <= 50)):
+                    write_episode(demos.create_group(f"ep_{row['seed']}"), row)
+            elif row["success"]:
+                write_episode(demos.create_group(f"demo_{kept}"), row)
+                frames += row["num_samples"]
+            row.pop("data", None)
+            rows.append(row)
+            kept += row["success"]
+            print(f"[{kept}/{len(rows)}] seed={row['seed']} success={row['success']} steps={row['num_samples']}"
+                  + (f" ({row['error']})" if row["error"] and not row["success"] else ""), flush=True)
+            if not a.check and kept == a.n:
+                break
+        pool.terminate()
 
-    if specs:
-        print(_shared().episodes_line(pert_succ, pert_acted, pert_drawn), flush=True)
+    acted = [r for r in rows if r["acted"]]
+    line = shared.episodes_line(sum(r["success"] for r in acted), len(acted), sum(r["drawn"] for r in rows) - len(acted))
     if a.check:
-        print(f"{kept}/{attempts} succeeded", flush=True)
-    else:
-        stats = dict(attempts=attempts, successes=kept, success_rate=kept / attempts,
-                     num_demos=kept, num_frames=frames, horizon=horizon, seed_start=a.seed_start)
-        if specs:
-            stats.update(perturbed_attempts=pert_acted, perturbed_successes=pert_succ)
-        a.out.with_name(f"{a.out.stem}_stats.json").write_text(json.dumps(stats, indent=2) + "\n")
-        print(f"attempts {attempts} kept {kept}", flush=True)
-    return 0 if (a.check or kept >= a.n) else 1
+        print(f"{kept}/{len(rows)} succeeded; {line}", flush=True)
+        return 0
+    stats = {"attempts": len(rows), "successes": kept, "success_rate": kept / len(rows), "num_demos": kept,
+             "num_frames": frames, "horizon": a.horizon, "seed_start": a.seed_start}
+    a.out.with_name(f"{a.out.stem}_stats.json").write_text(json.dumps(stats, indent=2) + "\n")
+    print(f"attempts {len(rows)} kept {kept}; {line}", flush=True)
+    return 0 if kept >= a.n else 1
 
 
 if __name__ == "__main__":

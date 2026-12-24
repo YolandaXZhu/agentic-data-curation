@@ -66,14 +66,8 @@ class Renderer:
         import mujoco
         import re
         self.mj = mujoco
-        task_attr = g.attrs.get("task")
-        if isinstance(task_attr, bytes):
-            task_attr = task_attr.decode()
-        abc = False
-        if "randomization_json" in g.attrs and task_attr:
-            from benchmarks.abc_sim.common import TASKS as ABC_TASKS
-            abc = task_attr in ABC_TASKS
-        xml = None if abc else g.attrs["model_file"]
+        abc = "randomization_json" in g.attrs   # ABC-Sim: the randomizer rebuilds the model
+        xml = "" if abc else g.attrs["model_file"]
         if isinstance(xml, bytes):
             xml = xml.decode()
         self.opt = mujoco.MjvOption()

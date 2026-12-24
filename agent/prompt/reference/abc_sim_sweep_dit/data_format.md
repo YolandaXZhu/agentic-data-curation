@@ -9,4 +9,4 @@ On the GPU machine, `benchmarks/abc_sim/prepare_abc.py` replays each demo in CPU
 
 ## Recorded states
 
-`states` are `[time, qpos, qvel]` paired with `randomization_json`, so any recorded demo or development policy rollout can be replayed deterministically in CPU MuJoCo 3.8.
+`states` are `[time, qpos, qvel]` paired with `randomization_json`, so the scene of any recorded demo or development policy rollout can be rebuilt and set to any recorded step.

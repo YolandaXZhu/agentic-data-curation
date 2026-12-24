@@ -12,4 +12,4 @@
 ## Noise injection and state disturbances
 
 - `--action-noise SIGMA`: adds `N(0, SIGMA)` rad to the 12 arm joint targets (grippers unnoised); records the clean privileged commands in `actions` and the perturbed targets in `executed_actions`.
-- `fx` accepts `--perturb STEP:hand|hand_left|hand_right|object:MM[:DIR[:STEPS]]`: Cartesian hand push (via MuJoCo position Jacobian DLS over `STEPS`, default 10) or instant object displacement when the graph first enters `STEP`. Named bodies are supported only by the standalone collector.
+- `fx` accepts `--perturb STEP:hand|hand_left|hand_right|object:MM[:DIR[:STEPS]]`: Cartesian hand push (via MuJoCo position Jacobian DLS over `STEPS`, default 10) or an instant move of the first scrap (`object`) when the graph first enters `STEP`.

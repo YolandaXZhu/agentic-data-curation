@@ -39,7 +39,7 @@ the installation.
 | [DexMimicGen](#dexmimicgen) | 1, 24 GB | `dexmimicgen_pouring_act`<br>`dexmimicgen_drawer_cleanup_act` |
 | [Adroit](#adroit) | 1, 24 GB | `adroit_door_act` |
 | [RoboCasa](#robocasa) | 1, 24 GB | `robocasa_pnp_counter_to_sink_act`<br>`robocasa_potato_microwave_act` |
-| [ABC-Sim](#abc-sim) | CUDA and EGL; training batch 180 split evenly across processes (e.g. 1, 2, 4, or 6 GPUs) | `abc_sim_sweep_dit` |
+| [ABC-Sim](#abc-sim) | 1, 2, 4 or 6 (the training batch of 180 must split evenly) | `abc_sim_sweep_dit` |
 
 In every block, the lines marked `# every new shell` are the ones to repeat when you open a new shell. The
 interpreter on the last line is the one that runs the scripts of that benchmark's settings.
@@ -205,15 +205,11 @@ bash setup/abc_sim.sh
 export ABC_ROOT="$PWD/third_party/abc" ABC_PYTHON="$PWD/envs/abc_sim/bin/python"  # every new shell
 "$ABC_PYTHON" "$ABC_ROOT/prepare.py" --sim-task sweep_away_paper_scraps_from_table
 "$ABC_PYTHON" "$ABC_ROOT/prepare.py" --pretrained --cache "$ABC_ROOT/cache"
-"$ABC_PYTHON" scripts/check_env.py --setting abc_sim_sweep_dit --dry-run
+"$ABC_PYTHON" scripts/check_env.py --setting abc_sim_sweep_dit
 ```
 
-Use the ABC interpreter for collection, training, evaluation and `scripts/improve.py`.
-Install the same pinned checkout and assets on each GPU host: the controller does
-not copy `third_party/`. Training requires `abc_dit_xl_200k_model.pt`. Install
-FFmpeg with libx264 for video preparation. Remove `--dry-run` to smoke-check the
-final program. See the [ABC-Sim workflow](../benchmarks/abc_sim/README.md) for the
-reproduction and multi-GPU commands.
+- **Requirements.** FFmpeg with libx264, and the checkout with its assets on every GPU machine.
+- **Commands and versions:** [`benchmarks/abc_sim/README.md`](../benchmarks/abc_sim/README.md).
 
 ## 4. Check the installation
 
