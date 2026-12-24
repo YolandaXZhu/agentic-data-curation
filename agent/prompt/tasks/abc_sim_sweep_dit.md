@@ -56,7 +56,7 @@ Privileged code written as a GaP graph (graph-as-policy): `workflow/workflow.jso
 
 ## START_POLICY
 
-1 policy finetuned from `abc_dit_xl_200k_model.pt` with the official recipe on `initial` (20,000 steps, training seed 101), saving checkpoints every 5,000 steps.
+1 policy finetuned from `abc_dit_xl_200k_model.pt` with the official recipe on `initial` (20,000 of its 25,000 steps, training seed 101), saving checkpoints every 5,000 steps.
 
 ## REFERENCE
 

@@ -1,4 +1,4 @@
-# ADC single-task finetune: 20k steps (upstream schedule: 25k, selected dish-rack checkpoint: 20k).
+# The official single-task finetune (25k steps); the initial policy here was trained for 20k (stock_steps).
 # Source: https://github.com/amazon-far/abc/blob/d0832d12651d1b260a652861a14648dc5f3660c7/abc_sim/README.md
 # Pretrained parent: abc_dit_xl_200k_model.pt (2.0B DiT, DINOv3 ViT-B/16 vision backbone,
 # CLIP ViT-B/32 text embedder, chunk_length=30, state_dim=14, action_dim=14).
