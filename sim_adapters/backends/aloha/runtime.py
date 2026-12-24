@@ -107,10 +107,10 @@ def _plain(value: Any) -> Any:
     return str(value)
 
 
-def probe(task: Mapping[str, Any], seeds: list[int], profile: str) -> dict[str, Any]:
+def probe(task: Mapping[str, Any], seeds: list[int], profile: str, build=build_episode) -> dict[str, Any]:
     import mujoco
     t0 = time.time()
-    env, connector, info = build_episode(task, seeds[0], horizon=10_000)
+    env, connector, info = build(task, seeds[0], horizon=10_000)
     build_s = time.time() - t0
     removed = _filter_tools(connector, profile)
     registry = connector.tool_registry
@@ -133,7 +133,7 @@ def probe(task: Mapping[str, Any], seeds: list[int], profile: str) -> dict[str, 
     obs_s = time.time() - t
     cams = {c: {"rgb": list(obs[c]["images"]["rgb"].shape), "depth": list(obs[c]["images"]["depth"].shape),
                 "intrinsics": np.round(obs[c]["intrinsics"], 3).tolist(),
-                "pose_at_reset": np.round(obs[c]["pose"], 4).tolist()} for c in _cameras(task)}
+                "pose_at_reset": np.round(obs[c]["pose"], 4).tolist()} for c in env.cameras}
     states = []
     for _ in range(2):
         env.reset(seeds[0])
@@ -142,7 +142,7 @@ def probe(task: Mapping[str, Any], seeds: list[int], profile: str) -> dict[str, 
         states.append(env.get_state())
     layouts = [env.reset(s)["layout"] for s in seeds]
     env.close()
-    return {"task": task["id"], "mujoco": mujoco.__version__, "control_hz": 50, "build_seconds": round(build_s, 2),
+    return {"task": task["id"], "mujoco": mujoco.__version__, "control_hz": env.control_hz, "build_seconds": round(build_s, 2),
             "seconds_per_idle_step": round(idle, 4), "seconds_per_observation": round(obs_s, 3), "cameras": cams,
             "tools": tools, "removed_tools": removed, "facts": facts,
             "determinism": {"seed": seeds[0], "idle_steps": 30,
@@ -189,8 +189,8 @@ class Recorder:
     def __init__(self, env: Any, evidence: Path, video: Mapping[str, Any] | None):
         self.env = env
         self.log = StepLog(evidence / STEPS_FILE)
-        names = ("waist", "shoulder", "elbow", "forearm_roll", "wrist_angle", "wrist_rotate")
-        self.joints = {f"{side}_{n}": (arm, i) for arm, side in enumerate(("left", "right")) for i, n in enumerate(names)}
+        self.joints = {f"{side}_{n}": (arm, i) for arm, side in enumerate(("left", "right"))
+                       for i, n in enumerate(env.arm_joint_names[arm])}
         self.video = dict(video or {})
         self.frames: list[Any] = []
         env.add_step_observer(self)
@@ -206,9 +206,8 @@ class Recorder:
             self.log.add(env._sim_step_count, [] if action is None else [float(v) for v in action],
                          joint_margins(positions, limits), summary)
             if self.video and env._sim_step_count % int(self.video["stride"]) == 0:
-                cam = self.video["camera"] if self.video["camera"] in env.cam_id else "angle"
-                self.frames.append(env.physics.render(height=int(self.video["height"]), width=int(self.video["width"]),
-                                                      camera_id=cam))
+                cam = self.video["camera"] if self.video["camera"] in env.cam_id else env.video_camera
+                self.frames.append(env.render_rgb(cam, int(self.video["height"]), int(self.video["width"])))
         except Exception as error:  # evidence must never end an episode
             self.log.add(env._sim_step_count, [], {}, {"recorder_error": f"{type(error).__name__}: {error}"})
 
@@ -218,13 +217,12 @@ class Recorder:
             import imageio.v2 as imageio
             path = Path(self.video["dir"]) / f"seed_{seed}.mp4"
             path.parent.mkdir(parents=True, exist_ok=True)
-            imageio.mimsave(path, self.frames, fps=max(1, 50 // int(self.video["stride"])), macro_block_size=1)
+            imageio.mimsave(path, self.frames, fps=max(1, int(self.env.control_hz) // int(self.video["stride"])), macro_block_size=1)
 
 
 def run(task: Mapping[str, Any], graph: Path, seeds: list[int], indices: list[int], out: Path, horizon: int,
-        profile: str, skills: list[str], video: Mapping[str, Any]) -> None:
+        profile: str, skills: list[str], video: Mapping[str, Any], build=build_episode, hold_steps: int | None = None) -> None:
     import gap
-    from aloha_sim.env import EpisodeOver
 
     install_guard(profile)
     out.mkdir(parents=True, exist_ok=True)
@@ -234,7 +232,7 @@ def run(task: Mapping[str, Any], graph: Path, seeds: list[int], indices: list[in
         row: dict[str, Any] = {"episode_id": index, "seed": seed}
         env = recorder = None
         try:
-            env, connector, info = build_episode(task, seed, horizon)
+            env, connector, info = build(task, seed, horizon)
             removed = _filter_tools(connector, profile)
             recorder = Recorder(env, out / "evidence" / f"{index:04d}", video)
             env.bus.call(recorder, env)
@@ -247,7 +245,7 @@ def run(task: Mapping[str, Any], graph: Path, seeds: list[int], indices: list[in
                 if getattr(result, "error", None) is not None:
                     graph_error = f"{type(result.error).__name__}: {result.error}"
                 row["graph_exit_status"] = getattr(result, "exit_status", None)
-            except EpisodeOver as exc:
+            except env.EpisodeOver as exc:
                 graph_error = None if env.task_completed() else f"{type(exc).__name__}: {exc}"
             except Exception as exc:  # noqa: BLE001
                 graph_error = f"{type(exc).__name__}: {exc}"
@@ -258,7 +256,9 @@ def run(task: Mapping[str, Any], graph: Path, seeds: list[int], indices: list[in
             elif graph_error and "horizon exhausted" in graph_error:
                 close = "horizon"
             steps_graph = env._sim_step_count
-            while not env.task_completed() and env._sim_step_count < env.max_steps:   # hold to the horizon
+            # hold to the horizon (or for hold_steps)
+            end = env.max_steps if hold_steps is None else min(env.max_steps, steps_graph + hold_steps)
+            while not env.task_completed() and env._sim_step_count < end:
                 env._step_once()
             if env.task_completed() and close != "success":
                 close = "success_while_holding"
@@ -279,7 +279,7 @@ def run(task: Mapping[str, Any], graph: Path, seeds: list[int], indices: list[in
             fh.write(json.dumps(row, default=float) + "\n")
 
 
-def main() -> None:
+def main(build=build_episode, hold_steps: int | None = None) -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
     pr = sub.add_parser("probe")
@@ -317,9 +317,9 @@ def main() -> None:
             video = {"dir": a.video_dir, "camera": a.video_camera, "stride": a.video_stride, "width": width,
                      "height": height}
         run(_load_task(a.task), a.graph, ints(a.seeds), ints(a.indices), a.out, a.horizon, a.profile, paths(a.skills),
-            video)
+            video, build, hold_steps)
     else:
-        result = (probe(_load_task(a.task), ints(a.seeds), a.profile) if a.command == "probe"
+        result = (probe(_load_task(a.task), ints(a.seeds), a.profile, build) if a.command == "probe"
                   else preflight(a.graph, a.profile, paths(a.skills)))
         print("\n" + json.dumps(result, default=str))
 

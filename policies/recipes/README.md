@@ -22,6 +22,7 @@ length (epochs for `act_official` and `dp_robotwin`).
 | robosimstudio_tape_in_drawer_act | act | `act_lerobot.yaml` | 100k steps | 100k recipe, checkpoint at 20k, seed 202; 1,200 demos |
 | libero_long_smolvla | smolvla | `smolvla_libero.yaml` | 25k steps | 200k steps (8x), last checkpoint, seed 14; 25 actions per chunk; 3,099 demos (official 379) |
 | robotwin_5task_pi05 | pi05 | `pi05_robotwin_full.yaml` (full fine-tune) | 40k steps | official length for all three data sets, last checkpoint (EMA), seed 101; 950 demos (official 250); 4xH200 FSDP |
+| abc_sim_sweep_dit | abc_dit | `abc_dit_sim_task.yaml` | 25k steps (initial code data: 20k) | 60k steps (2.4x), mean of the 55k, 57.5k and 60k checkpoints, seed 101; 1,800 demos (official 1,089) |
 
 Notes
 - `act_lerobot.yaml` is one recipe for all ACT image rows; only the dataset keys differ (`--opt image_keys=...

@@ -34,3 +34,8 @@ privileged = []                               # e.g. ["/path/to/sim-privileged-s
 # python = "/path/to/robotwin/bin/python"   # env ROBOTWIN_PYTHON
 # devices = [0]
 # render_cap = 2
+
+[backends.abc_sim]
+# abc_repo = "/path/to/abc"                 # env ABC_ROOT (default: third_party/abc)
+# python = "/path/to/abc_sim/bin/python"    # env ABC_PYTHON (default: GAP_PYTHON)
+# slots_per_gpu = 4

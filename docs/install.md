@@ -39,6 +39,7 @@ the installation.
 | [DexMimicGen](#dexmimicgen) | 1, 24 GB | `dexmimicgen_pouring_act`<br>`dexmimicgen_drawer_cleanup_act` |
 | [Adroit](#adroit) | 1, 24 GB | `adroit_door_act` |
 | [RoboCasa](#robocasa) | 1, 24 GB | `robocasa_pnp_counter_to_sink_act`<br>`robocasa_potato_microwave_act` |
+| [ABC-Sim](#abc-sim) | 1, 2, 4 or 6 (the training batch of 180 must split evenly) | `abc_sim_sweep_dit` |
 
 In every block, the lines marked `# every new shell` are the ones to repeat when you open a new shell. The
 interpreter on the last line is the one that runs the scripts of that benchmark's settings.
@@ -196,6 +197,19 @@ envs/robocasa/bin/python scripts/write_initial_code.py --setting robocasa_potato
   same environment.
 - **Assets.** The scripts download RoboCasa's assets (13 GB) and share them. Set `ROBOCASA_ASSETS=/path/to/assets` before
   the script to keep or reuse them in another folder.
+
+### ABC-Sim
+
+```bash
+bash setup/abc_sim.sh
+export ABC_ROOT="$PWD/third_party/abc" ABC_PYTHON="$PWD/envs/abc_sim/bin/python"  # every new shell
+"$ABC_PYTHON" "$ABC_ROOT/prepare.py" --sim-task sweep_away_paper_scraps_from_table
+"$ABC_PYTHON" "$ABC_ROOT/prepare.py" --pretrained --cache "$ABC_ROOT/cache"
+"$ABC_PYTHON" scripts/check_env.py --setting abc_sim_sweep_dit
+```
+
+- **Requirements.** FFmpeg with libx264, and the checkout with its assets on every GPU machine.
+- **Commands and versions:** [`benchmarks/abc_sim/README.md`](../benchmarks/abc_sim/README.md).
 
 ## 4. Check the installation
 
