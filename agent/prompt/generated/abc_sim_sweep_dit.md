@@ -70,7 +70,7 @@ You receive:
 - **The initial code data**, `initial`. 500 demonstrations collected from `privileged_code/base` (successful episodes
   only), replayed into the ABC training episode layout (`abc/train_sim/` and `abc/val_sim/`).
 - **The initial policy**, run `initial_s101`. 1 policy finetuned from `abc_dit_xl_200k_model.pt` with the official
-  recipe on `initial` (20,000 steps, training seed 101), saving checkpoints every 5,000 steps.
+  recipe on `initial` (20,000 of its 25,000 steps, training seed 101), saving checkpoints every 5,000 steps.
 - **The failure analysis of the initial policy**, `results/failure_analysis/initial/FAILURE_ANALYSIS.md`, made by `fx
   failure-analysis` from the policy's development evaluation `initial_dev` (100 development scenes) and the data
   `initial`.
