@@ -4,7 +4,7 @@ title: "Agentic Data Curation: Coding Agents Can Train Policies to Privileged-Co
 type: software
 authors:
   - family-names: Zhu
-    given-names: Yolanda X.
+    given-names: Xinyue
   - family-names: Xie
     given-names: Shuangyu
   - family-names: Chen
@@ -37,7 +37,7 @@ preferred-citation:
   title: "Agentic Data Curation: Coding Agents Can Train Policies to Privileged-Code Success Rates"
   authors:
     - family-names: Zhu
-      given-names: Yolanda X.
+      given-names: Xinyue
     - family-names: Xie
       given-names: Shuangyu
     - family-names: Chen

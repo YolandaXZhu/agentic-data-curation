@@ -126,7 +126,7 @@ Thanks to their authors.
 ```bibtex
 @article{agenticdatacuration2026,
   title  = {Agentic Data Curation: Coding Agents Can Train Policies to Privileged-Code Success Rates},
-  author = {Zhu, Yolanda X. and Xie, Shuangyu and Chen, Kaiyuan and Yoo, Uksang and
+  author = {Zhu, Xinyue and Xie, Shuangyu and Chen, Kaiyuan and Yoo, Uksang and
             Zhu, Yuke and Fan, Linxi and Huang, Spencer and Goldberg, Ken},
   url    = {https://arxiv.org/abs/2612.06252},
   year   = {2026}
