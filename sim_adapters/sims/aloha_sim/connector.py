@@ -21,8 +21,8 @@ import numpy as np
 from gap.connector.core import Connector, _as_positions
 from gap_core.errors import ToolError
 
-from .env import ARM_DOF, CAMERAS, CONTROL_HZ, FINGERTIP_X, TCP_OFFSET, EpisodeOver
-from .kin import HOME_Q, ArmKinematics, pose_to_pr, pr_to_pose
+from .env import ARM_DOF, CAMERAS, CONTROL_HZ, FINGERTIP_X, HOME_Q, JOINTS, TCP_OFFSET, EpisodeOver
+from .kin import ArmKinematics, pose_to_pr, pr_to_pose
 
 
 @dataclass
@@ -38,7 +38,7 @@ class AlohaConfig:
     robot_urdf_path: str | None = None
     default_cameras: tuple[str, ...] = CAMERAS
     is_real: bool = False
-    joint_names: tuple[str, ...] = ("waist", "shoulder", "elbow", "forearm_roll", "wrist_angle", "wrist_rotate")
+    joint_names: tuple[str, ...] = JOINTS
 
 
 class _IK:
@@ -63,6 +63,10 @@ class _IK:
 class AlohaConnector(Connector):
     def __init__(self, env: Any, *, cameras: tuple[str, ...] = CAMERAS) -> None:
         self.kin = ArmKinematics(env)
+        super().__init__(env, self._config(env, cameras), camera_names=list(cameras), ik=_IK(self.kin))
+        self.facade = env
+
+    def _config(self, env: Any, cameras: tuple[str, ...]) -> AlohaConfig:
         cfg = AlohaConfig(default_cameras=tuple(cameras))
         cfg.joint_limits = env.arm_limits[0].tolist()  # type: ignore[attr-defined]
         from gap.envs.registry import GripperSpec
@@ -70,8 +74,7 @@ class AlohaConnector(Connector):
         cfg.gripper = GripperSpec(name="viperx300s_gripper", span_m=0.114, min_grasp_width_m=0.042,  # type: ignore[attr-defined]
                                   close_axis=(0.0, 1.0, 0.0), approach_axis=(1.0, 0.0, 0.0),
                                   finger_reach_m=round(FINGERTIP_X - TCP_OFFSET[0], 3), width_at_closed_m=0.042)
-        super().__init__(env, cfg, camera_names=list(cameras), ik=_IK(self.kin))
-        self.facade = env
+        return cfg
 
     # --- proprioception without rendering ------------------------------------------
     def _proprio(self) -> dict:
@@ -126,8 +129,8 @@ class AlohaConnector(Connector):
         return {"position": self.get_gripper_fraction(arm_id=arm_id)}
 
     def go_home(self) -> None:
-        left = self.kin.plan_joint(0, self._current_joints(0), HOME_Q)["waypoints"]
-        right = self.kin.plan_joint(1, self._current_joints(1), HOME_Q)["waypoints"]
+        left = self.kin.plan_joint(0, self._current_joints(0), self.env.home_q[0])["waypoints"]
+        right = self.kin.plan_joint(1, self._current_joints(1), self.env.home_q[1])["waypoints"]
         self.env.stream_bimanual([w["positions"] for w in left], [w["positions"] for w in right])
 
     # --- tools -----------------------------------------------------------------------
@@ -140,7 +143,7 @@ class AlohaConnector(Connector):
                    "speed_mps default 0.2). BLOCKING. Returns the final position error.", tags=("sim_step",))
         rc("motion.plan_linear", self._tool_plan_linear,
            summary="Plan a straight TCP line from the arm's current (or given start_joints) configuration to a "
-                   "world pose: a dense joint trajectory, one waypoint per 50 Hz control step, at speed_mps. "
+                   f"world pose: a dense joint trajectory, one waypoint per {self.env.control_hz:g} Hz control step, at speed_mps. "
                    "orientation='full' (default) or 'free' (position only). Reports ok and errors; nothing moves.",
            tags=("planning",))
         rc("motion.plan_joint", self._tool_plan_joint,

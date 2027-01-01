@@ -10,6 +10,8 @@ with `$SIM_ADAPTERS_SITE`. A few values also read environment variables, which t
     LIBERO_ROOT            the LIBERO checkout (the folder that contains `libero/libero/`)
     ALOHA_ACT_ROOT         the ACT checkout (tonyzhaozh/act) for the ALOHA backend
     ROBOTWIN_PYTHON        an interpreter with RoboTwin 2.0 and GaP (default: GAP_PYTHON)
+    ABC_ROOT               the amazon-far/abc checkout for the ABC-Sim backend
+    ABC_PYTHON             an interpreter with abc_sim and GaP (default: GAP_PYTHON)
 """
 
 from __future__ import annotations
@@ -38,11 +40,14 @@ ENV = {
     "backends.aloha.act_repo": "ALOHA_ACT_ROOT",
     "backends.aloha.python": "GAP_PYTHON",
     "backends.robotwin.python": "ROBOTWIN_PYTHON",
+    "backends.abc_sim.abc_repo": "ABC_ROOT",
+    "backends.abc_sim.python": "ABC_PYTHON",
 }
 
 # defaults that depend on the checkout
 DEFAULTS = {
     "backends.robotwin.bench_root": str(REPO_ROOT / "benchmarks" / "robotwin"),
+    "backends.abc_sim.abc_repo": str(REPO_ROOT / "third_party" / "abc"),
 }
 
 

@@ -11,6 +11,7 @@ BACKENDS = {   # name -> module:class
     "maniskill": "maniskill:ManiSkillBackend",         # ManiSkill3 (SAPIEN)
     "yamlab": "yamlab:YamlabBackend",                  # SimScale (Isaac Sim)
     "vabar": "vabar:VabarBackend",                     # VABAR (RoboSimStudio / Newton)
+    "abc_sim": "abc_sim:AbcSimBackend",                # ABC-Sim (amazon-far/abc MuJoCo 3.8)
 }
 
 

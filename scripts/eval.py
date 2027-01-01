@@ -69,6 +69,10 @@ def checkpoint(policy: str, run: Path, step, seed: int) -> Path:
         return steps[-1] if steps else run
     if policy == "act_official":
         return run / ("policy_last.ckpt" if last else f"policy_epoch_{int(step)}_seed_{seed}.ckpt")
+    if policy == "abc_dit":
+        if str(step) == "swa":
+            return run / "checkpoints" / "swa.pt"
+        return run / "checkpoints" / ("last.pt" if last else f"{int(step)}.pt")
     return run
 
 

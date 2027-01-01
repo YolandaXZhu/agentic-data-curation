@@ -46,7 +46,7 @@ def mix(out: str, items: list[str]) -> int:
                             v = np.zeros(T, dtype=np.int64 if name == "dones" else np.float64)
                             v[-1] = 1
                             g.create_dataset(name, data=v)
-                    for extra in ("step_index", "perturbed", "executed"):
+                    for extra in ("step_index", "perturbed", "executed", "executed_actions"):
                         if extra in s:
                             g[extra] = h5py.ExternalLink(path, f"data/{key}/{extra}")
                     o = g.create_group("obs")

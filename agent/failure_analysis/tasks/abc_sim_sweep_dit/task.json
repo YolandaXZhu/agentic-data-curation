@@ -1,0 +1,111 @@
+{
+ "id": "abc_sim_sweep_dit",
+ "language_description": "Place all active paper scraps on the table into the bin container.",
+ "primary_arm": "right",
+ "semantic_entities": {
+  "trash": {
+   "role": "manipulated_object",
+   "body": "trash_1",
+   "geom_prefix": "trash"
+  },
+  "bin": {
+   "role": "placement_target",
+   "body": "bin_container",
+   "geom_prefix": "bin_container"
+  },
+  "table": {
+   "role": "support_surface",
+   "body": "play_table",
+   "geom_prefix": "play_table"
+  },
+  "gripper": {
+   "role": "end_effector",
+   "frame": "right_grasp_site",
+   "bodies": [
+    "right_link_left_finger",
+    "right_lf_rot",
+    "right_lf_down",
+    "right_link_right_finger",
+    "right_rf_rot",
+    "right_rf_down"
+   ]
+  },
+  "gripper_left": {
+   "role": "end_effector",
+   "frame": "left_grasp_site",
+   "bodies": [
+    "left_link_left_finger",
+    "left_lf_rot",
+    "left_lf_down",
+    "left_link_right_finger",
+    "left_rf_rot",
+    "left_rf_down"
+   ]
+  }
+ },
+ "stages": [
+  {
+   "id": "task",
+   "objective": "All active paper scraps placed inside the bin container."
+  }
+ ],
+ "ood_localization": {
+  "schema_version": "stage-knn-ood/1",
+  "stages": {
+   "task": {
+    "kind": "task",
+    "features": [
+     {
+      "name": "trash_in_gripper",
+      "relation": "relative_pose",
+      "subject": "trash",
+      "target": "gripper"
+     },
+     {
+      "name": "trash_in_bin",
+      "relation": "relative_pose",
+      "subject": "trash",
+      "target": "bin"
+     },
+     {
+      "name": "trash_grasped",
+      "relation": "boolean",
+      "source": "trash.held"
+     },
+     {
+      "name": "trash_on_table",
+      "relation": "boolean",
+      "source": "trash.supported.table"
+     },
+     {
+      "name": "gripper_open",
+      "relation": "scalar",
+      "source": "gripper.opening",
+      "scale_floor": 5.0
+     }
+    ]
+   }
+  }
+ },
+ "describe": {
+  "objects": {
+   "trash": {
+    "up_axis": 2
+   },
+   "bin": {
+    "up_axis": 1
+   }
+  },
+  "surfaces": [
+   "bin",
+   "table"
+  ],
+  "joints": [],
+  "goal": "bin"
+ },
+ "data_conventions": [
+  "Robot: two I2RT YAM 6-DoF arms with parallel grippers, absolute joint-position control at ~30 Hz. Actions (14) = [left arm 6 joint targets (rad), left gripper (0 closed .. 1 open), right arm 6, right gripper].",
+  "Demos (`demo.hdf5`) and recorded policy runs (`rollouts/shard_*.hdf5`) store `states` = [time, qpos, qvel] of the episode's MuJoCo 3.8 model along with `randomization_json` (since ABC-Sim SweepRandomizer varies active scrap count, scales, and poses per seed).",
+  "Success = ABC-Sim's SweepEvaluator reports ever_success = True."
+ ]
+}

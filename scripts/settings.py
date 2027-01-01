@@ -203,6 +203,15 @@ SETTINGS = {
         prepare=[render("robocasa", ("egoview",))], train_input="images.hdf5",
         opts=act_opts(("egoview",), GR1_HANDS),
         steps=100_000, seed=101, checkpoint="last", actions_per_chunk=None),
+    "abc_sim_sweep_dit": dict(
+        # the final policy is the mean of the last three checkpoints (swa.pt)
+        bench="abc_sim", task="sweep_away_paper_scraps_from_table", policy="abc_dit",
+        parts=[dict(n=1350, noise=0.0), dict(n=450, noise=0.004)],
+        collect_flags=["--horizon", "2450"],
+        prepare=["{py} -m benchmarks.abc_sim.prepare_abc {d} --workers {workers}"], train_input="abc",
+        opts=["_save_freq=2500", "swa_ckpts=55000,57500,60000", "compile=true", "fused_adam=true"],
+        steps=60_000, seed=101, checkpoint="swa", actions_per_chunk=15, eval_n=200,
+        columns={"benchmark_data": dict(checkpoint=25_000), "initial_code": dict(checkpoint=20_000)}),
 }
 
 COLUMNS = ("benchmark_data", "initial_code", "final_code")

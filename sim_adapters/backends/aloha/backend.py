@@ -44,23 +44,29 @@ RUNTIME_FACTS = (
 
 
 class AlohaBackend(SubprocessBackend):
+    name = "aloha"
+    video_camera = "angle"
+    cli = Path(__file__).resolve().parent / "runtime.py"
+
     def __init__(self, task: Mapping[str, Any]):
         super().__init__(task)
-        self.python = site.path("backends.aloha.python", sys.executable)
-        self.act_repo = str(site.path("backends.aloha.act_repo"))
-        self.cli = Path(__file__).resolve().parent / "runtime.py"
+        self.python, self.repo_env = self._paths()
         self.devices = site.gpus()
-        self.slots = int(site.get("backends.aloha.slots_per_gpu", 4))
-        self.cache = site.runs_root().parent / "probe_cache" / "aloha"
+        self.slots = int(site.get(f"backends.{self.name}.slots_per_gpu", 4))
+        self.cache = site.runs_root().parent / "probe_cache" / self.name
         self._probe: dict[str, Any] | None = None
+
+    def _paths(self) -> tuple[Path, dict[str, str]]:
+        """The simulator's interpreter, and the variable that tells it where the simulator's repository is."""
+        return (site.path("backends.aloha.python", sys.executable),
+                {"ALOHA_ACT_REPO": str(site.path("backends.aloha.act_repo"))})
 
     def environ(self, device: int) -> dict[str, str]:
         env = dict(os.environ)
         for key in ("VIRTUAL_ENV", "PYTHONHOME", "PYTHONPATH"):
             env.pop(key, None)
         env.update(CUDA_VISIBLE_DEVICES=str(device), MUJOCO_GL="egl", MUJOCO_EGL_DEVICE_ID="0",
-                   PYTHONDONTWRITEBYTECODE="1", ALOHA_ACT_REPO=self.act_repo, OMP_NUM_THREADS="2",
-                   MKL_NUM_THREADS="2")
+                   PYTHONDONTWRITEBYTECODE="1", OMP_NUM_THREADS="2", MKL_NUM_THREADS="2", **self.repo_env)
         return env
 
     def _runtime(self, *arguments: str, timeout: float = 1800) -> Any:
@@ -69,7 +75,7 @@ class AlohaBackend(SubprocessBackend):
         lines = [line for line in done.stdout.splitlines() if line.strip()]
         if done.returncode != 0 or not lines:
             tail = "\n".join((done.stderr or done.stdout).splitlines()[-25:])
-            raise RuntimeError(f"aloha runtime {arguments[0]} failed ({done.returncode}):\n{tail}")
+            raise RuntimeError(f"{self.name} runtime {arguments[0]} failed ({done.returncode}):\n{tail}")
         return json.loads(lines[-1])
 
     def _task_file(self) -> Path:
@@ -210,14 +216,14 @@ exec {self.python.parent / "gap"} check
     def run_episodes(self, kind: str, artifact: Path, seeds: list[int], config: Mapping[str, Any],
                      record: Record) -> list[dict[str, Any]]:
         if kind != "graph":
-            raise RuntimeError("the ALOHA backend runs graphs only")
+            raise RuntimeError(f"the {self.name} backend runs graphs only")
         artifact = Path(artifact).resolve()
         graph = artifact if artifact.is_dir() else artifact.parent
-        root = Path(config["trace_dir"]).resolve() / "_aloha"
+        root = Path(config["trace_dir"]).resolve() / f"_{self.name}"
         task_file = self._task_file()
         video: list[str] = []
         if config.get("video_dir"):
-            video = ["--video-dir", str(config["video_dir"]), "--video-camera", str(config.get("camera") or "angle"),
+            video = ["--video-dir", str(config["video_dir"]), "--video-camera", str(config.get("camera") or self.video_camera),
                      "--video-stride", str(config.get("video_stride") or 2),
                      "--video-size", f"{config.get('width') or 320}x{config.get('height') or 240}"]
         index_of = {seed: index for index, seed in enumerate(seeds)}

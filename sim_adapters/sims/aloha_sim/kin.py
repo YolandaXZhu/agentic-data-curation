@@ -1,7 +1,7 @@
 """Inverse kinematics and simple motion plans for the two ViperX 300s arms of ALOHA sim.
 
 Kinematics come from the env's own MuJoCo model, evaluated on a private ``MjData`` (the robot's model of itself; it
-never touches the simulated episode). The public TCP is ``env.TCP_OFFSET`` in the gripper_link frame (approach axis =
+never touches the simulated episode). The public TCP is ``env.tcp_offsets`` in the gripper_link frame (approach axis =
 gripper_link +x, the fingers close along its y axis).
 
 ``solve(pose, arm)``: damped least squares on the 6 arm joints, full pose (position + orientation) or position only,
@@ -19,9 +19,7 @@ import mujoco
 import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
-from .env import ARM_DOF, CONTROL_HZ, TCP_OFFSET
-
-HOME_Q = np.array([0.0, -0.96, 1.16, 0.0, -0.3, 0.0])     # gym-aloha START_ARM_POSE (per arm)
+from .env import ARM_DOF
 
 
 def pose_to_pr(pose: Any) -> tuple[np.ndarray, np.ndarray | None]:
@@ -68,7 +66,7 @@ class ArmKinematics:
     def _tcp(self, arm: int) -> tuple[np.ndarray, np.ndarray]:
         b = self.env.gripper_body[arm]
         R = self.data.xmat[b].reshape(3, 3).copy()
-        return self.data.xpos[b] + R @ TCP_OFFSET, R
+        return self.data.xpos[b] + R @ self.env.tcp_offsets[arm], R
 
     def fk(self, arm: int, q) -> tuple[np.ndarray, np.ndarray]:
         with self.lock:
@@ -112,13 +110,14 @@ class ArmKinematics:
               pos_tol: float = 0.002, rot_tol: float = 0.02) -> dict:
         """Best IK solution over a few seeds. Returns {q, position_error_m, rotation_error_rad, ok}."""
         arm = int(arm)
+        home = self.env.home_q[arm]
         seeds = []
         if seed is not None:
             seeds.append(np.asarray(seed, dtype=np.float64)[:ARM_DOF])
-        seeds += [HOME_Q.copy()]
+        seeds += [home.copy()]
         rng = np.random.default_rng(0)
         lo, hi = self.env.arm_limits[arm].T
-        seeds += [np.clip(HOME_Q + rng.normal(0, 0.5, ARM_DOF), lo, hi) for _ in range(4)]
+        seeds += [np.clip(home + rng.normal(0, 0.5, ARM_DOF), lo, hi) for _ in range(4)]
         best = None
         with self.lock:
             for s in seeds:
@@ -140,11 +139,12 @@ class ArmKinematics:
         arm = int(arm)
         q_start = np.asarray(q_start, dtype=np.float64)[:ARM_DOF]
         p0, R0 = self.fk(arm, q_start)
+        hz = self.env.control_hz
         R1 = R0 if R_goal is None else R_goal
         dist = float(np.linalg.norm(p_goal - p0))
         ang = float(np.linalg.norm(Rotation.from_matrix(R1 @ R0.T).as_rotvec()))
-        n = max(int(min_steps), int(math.ceil(dist / max(speed_mps / CONTROL_HZ, 1e-5))),
-                int(math.ceil(ang / (1.5 / CONTROL_HZ))), 1)
+        n = max(int(min_steps), int(math.ceil(dist / max(speed_mps / hz, 1e-5))),
+                int(math.ceil(ang / (1.5 / hz))), 1)
         slerp = Slerp([0.0, 1.0], Rotation.from_matrix(np.stack([R0, R1])))
         q = q_start.copy()
         waypoints, worst_p, worst_r = [], 0.0, 0.0
@@ -169,7 +169,7 @@ class ArmKinematics:
         q_start = np.asarray(q_start, dtype=np.float64)[:ARM_DOF]
         q_goal = np.asarray(q_goal, dtype=np.float64)[:ARM_DOF]
         span = float(np.max(np.abs(q_goal - q_start)))
-        n = max(int(min_steps), int(math.ceil(span / max(max_joint_speed / CONTROL_HZ, 1e-6))), 1)
+        n = max(int(min_steps), int(math.ceil(span / max(max_joint_speed / self.env.control_hz, 1e-6))), 1)
         waypoints = []
         for k in range(1, n + 1):
             s = 0.5 - 0.5 * math.cos(math.pi * k / n)
