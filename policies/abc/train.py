@@ -41,7 +41,8 @@ def link_cache(data_dirs: list[Path], cache: Path, pretrained: Path, name: str) 
     for split in ("train_sim", "val_sim"):
         (cache / split).mkdir(parents=True)
         for i, folder in enumerate(data_dirs):
-            for episode in sorted((folder / "abc" / split).glob("episode_*")):
+            root = folder / "abc" if (folder / "abc").is_dir() else folder   # scripts/train.py passes DATA/abc
+            for episode in sorted((root / split).glob("episode_*")):
                 meta = json.loads((episode / "episode_metadata.json").read_text())
                 if meta["task_name"] != DATASET_TASK or not 0 < meta["num_steps"] <= HORIZON:
                     raise ValueError(f"{episode}: expected {DATASET_TASK} with 1..{HORIZON} steps")

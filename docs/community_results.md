@@ -9,6 +9,7 @@ the final code data policy, evaluated from the released checkpoint.
 | Setting | Policy | Contributor | Privileged code | Benchmark data | Initial code data | Final code data | Re-evaluated |
 |---|---|---|---:|---:|---:|---:|---:|
 | [MimicGen Threading D1](../privileged_code/mimicgen_threading_bctransformer/CHANGES.md) | BC-Transformer | [@Andzy324](https://github.com/Andzy324) ([#2](https://github.com/YolandaXZhu/agentic-data-curation/pull/2)) | 99.4 | 41.5 | 29.5 | 90.5 | 91.0 |
+| [ABC-Sim Sweep Away Paper Scraps from Table](../privileged_code/abc_sim_sweep_dit/CHANGES.md) | ABC-DiT | [@adityadutt09](https://github.com/adityadutt09) ([#4](https://github.com/YolandaXZhu/agentic-data-curation/pull/4)) | 48.5 | 47.0 | 18.0 | 66.0 | 66.0 |
 
 Run settings that differ from the released runs:
 
